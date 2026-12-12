@@ -2,9 +2,9 @@
   const canvas = document.getElementById('game-canvas');
   const ctx = canvas.getContext('2d');
 
-  // Logical 16:9 landscape resolution
-  const W = 960;
-  const H = 540;
+  // Dynamic logical resolution (1:1 aspect ratio, zero stretching in portrait or landscape)
+  let W = 960;
+  let H = 540;
 
   // Physics & limits
   const GRAVITY = 420;
@@ -29,22 +29,59 @@
   const modalPrimaryBtn = document.getElementById('modal-primary-btn');
   const modalSecondaryBtn = document.getElementById('modal-secondary-btn');
 
-  // Resize canvas with DPR for crisp rendering
+  // Resize canvas with DPR and match container aspect ratio (1:1 square pixels)
   function resizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const aspect = rect.width / rect.height;
+    if (aspect >= 1) {
+      // Landscape: keep height 540 so gates/hill always fit vertically
+      H = 540;
+      W = Math.max(760, Math.round(540 * aspect));
+    } else {
+      // Portrait: keep width 700 so castles & pigs stay large and crisp, extend sky upward
+      W = 700;
+      H = Math.max(540, Math.round(700 / aspect));
+    }
+
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-  resizeCanvas();
-  window.addEventListener('resize', resizeCanvas);
 
-  // Terrain: tall arched hill in the center of the 16:9 battlefield
+    // Re-anchor castles and gates on orientation/resize change
+    if (playerCastle && enemyCastle) {
+      playerCastle.x = getCastleX(true);
+      playerCastle.y = getTerrainY(playerCastle.x);
+      playerCastle.angle = getTerrainSlopeAngle(playerCastle.x) * 0.6;
+
+      enemyCastle.x = getCastleX(false);
+      enemyCastle.y = getTerrainY(enemyCastle.x);
+      enemyCastle.angle = getTerrainSlopeAngle(enemyCastle.x) * 0.6;
+    }
+    if (gates.length === 3) {
+      const hillTopY = getTerrainY(W / 2);
+      const offsets = [-210, -130, -48];
+      gates.forEach((g, idx) => {
+        g.baseX = W / 2;
+        g.x = W / 2;
+        g.baseY = hillTopY + offsets[idx];
+      });
+    }
+  }
+
+  function getCastleX(isPlayer) {
+    const margin = Math.min(132, Math.max(95, W * 0.14));
+    return isPlayer ? margin : W - margin - 10;
+  }
+
+  // Terrain: tall arched hill in the center, anchored near the bottom
   function getTerrainY(x) {
-    const base = 472;
-    const hillHeight = 175;
+    const base = H - 68;
+    const hillHeight = W < 800 ? 150 : 175;
     const center = W / 2;
-    const sigma = 165;
+    const sigma = Math.min(175, W * 0.175);
     const dx = x - center;
     return base - hillHeight * Math.exp(-(dx * dx) / (2 * sigma * sigma));
   }
@@ -96,7 +133,7 @@
 
   // Castle builder
   function createCastle(isPlayer, lvl) {
-    const centerX = isPlayer ? 128 : W - 138;
+    const centerX = getCastleX(isPlayer);
     const groundY = getTerrainY(centerX);
     const angle = getTerrainSlopeAngle(centerX) * 0.6;
 
@@ -537,13 +574,24 @@
   });
 
   if (fullscreenBtn) {
-    fullscreenBtn.addEventListener('click', () => {
+    fullscreenBtn.addEventListener('click', async () => {
       const el = document.documentElement;
-      if (!document.fullscreenElement) {
-        if (el.requestFullscreen) el.requestFullscreen();
-      } else {
-        if (document.exitFullscreen) document.exitFullscreen();
-      }
+      try {
+        if (!document.fullscreenElement) {
+          if (el.requestFullscreen) {
+            await el.requestFullscreen({ navigationUI: 'hide' });
+          } else if (el.webkitRequestFullscreen) {
+            el.webkitRequestFullscreen();
+          }
+          if (screen.orientation && screen.orientation.lock) {
+            screen.orientation.lock('landscape').catch(() => {});
+          }
+          fullscreenBtn.textContent = '🗗';
+        } else {
+          if (document.exitFullscreen) await document.exitFullscreen();
+          fullscreenBtn.textContent = '⛶';
+        }
+      } catch (_) {}
     });
   }
 
@@ -761,7 +809,7 @@
     ctx.beginPath();
     ctx.moveTo(0, H);
     for (let x = 0; x <= W; x += 20) {
-      const y = 390 - Math.sin(x * 0.01) * 35 - Math.cos(x * 0.022) * 18;
+      const y = (H - 150) - Math.sin(x * 0.01) * 35 - Math.cos(x * 0.022) * 18;
       ctx.lineTo(x, y);
     }
     ctx.lineTo(W, H);
@@ -771,7 +819,7 @@
 
   function drawTerrain() {
     // Earth body
-    const earthGrad = ctx.createLinearGradient(0, 290, 0, H);
+    const earthGrad = ctx.createLinearGradient(0, H - 250, 0, H);
     earthGrad.addColorStop(0, '#78350f');
     earthGrad.addColorStop(0.5, '#451a03');
     earthGrad.addColorStop(1, '#271204');
@@ -1343,6 +1391,8 @@
     requestAnimationFrame(loop);
   }
 
+  resizeCanvas();
+  window.addEventListener('resize', resizeCanvas);
   startLevel(1);
   requestAnimationFrame(loop);
 })();

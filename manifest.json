@@ -1,0 +1,16 @@
+{
+  "name": "Angry Pig 憤怒小豬對轟",
+  "short_name": "Angry Pig",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0ea5e9",
+  "theme_color": "#0ea5e9",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%230ea5e9'/%3E%3Ccircle cx='64' cy='68' r='44' fill='%23f9a8d4' stroke='%23831843' stroke-width='5'/%3E%3Cellipse cx='64' cy='78' rx='18' ry='12' fill='%23f472b6' stroke='%23831843' stroke-width='4'/%3E%3Ccircle cx='57' cy='78' r='3' fill='%23831843'/%3E%3Ccircle cx='71' cy='78' r='3' fill='%23831843'/%3E%3Cpath d='M34 46 L56 56 M94 46 L72 56' stroke='%234c0519' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E",
+      "sizes": "128x128",
+      "type": "image/svg+xml"
+    }
+  ]
+}
