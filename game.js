@@ -6,9 +6,9 @@
   let W = 960;
   let H = 540;
 
-  // Physics & limits
+  // Physics & limits (tuned for smooth 60fps on mobile)
   const GRAVITY = 420;
-  const MAX_PROJECTILES = 300;
+  const MAX_PROJECTILES = 120;
   const SPLIT_VISUAL_CAP = 50;
 
   // DOM elements
@@ -37,13 +37,22 @@
 
   // Custom Q-version photo avatars (persisted in localStorage)
   const customAvatars = { player: null, enemy: null };
+  const spriteCache = { player: null, enemy: null };
+
+  function invalidatePigSprites() {
+    spriteCache.player = null;
+    spriteCache.enemy = null;
+  }
 
   function loadStoredAvatar(key, targetProp) {
     try {
       const dataUrl = localStorage.getItem(key);
       if (dataUrl) {
         const img = new Image();
-        img.onload = () => { customAvatars[targetProp] = img; };
+        img.onload = () => {
+          customAvatars[targetProp] = img;
+          invalidatePigSprites();
+        };
         img.src = dataUrl;
       }
     } catch (_) {}
@@ -70,7 +79,10 @@
         const dataUrl = off.toDataURL('image/jpeg', 0.85);
 
         const finalImg = new Image();
-        finalImg.onload = () => { customAvatars[targetProp] = finalImg; };
+        finalImg.onload = () => {
+          customAvatars[targetProp] = finalImg;
+          invalidatePigSprites();
+        };
         finalImg.src = dataUrl;
         try { localStorage.setItem(storageKey, dataUrl); } catch (_) {}
       };
@@ -95,7 +107,8 @@
       H = Math.max(540, Math.round(700 / aspect));
     }
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const dpr = Math.min(window.devicePixelRatio || 1, isTouch ? 1.35 : 1.75);
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -122,8 +135,9 @@
   }
 
   function getCastleX(isPlayer) {
-    const margin = Math.min(132, Math.max(95, W * 0.14));
-    return isPlayer ? margin : W - margin - 10;
+    // Keep tanks & all 10 pigs well clear of bottom-left D-Pad and bottom-right Fire button on mobile landscape
+    const margin = Math.min(235, Math.max(160, W * 0.21));
+    return isPlayer ? margin : W - margin - 20;
   }
 
   // Destructible tall mountain heightmap
@@ -267,8 +281,8 @@
           r === 0 &&
           (c === Math.floor(cols / 2) || c === Math.floor((cols - 1) / 2));
         const maxHp = isPlayer
-          ? isCore ? 45 : 22
-          : isCore ? 40 + lvl * 18 : 16 + lvl * 8;
+          ? isCore ? 65 + lvl * 12 : 32 + lvl * 6
+          : isCore ? 45 + lvl * 16 : 18 + lvl * 7;
 
         bricks.push({
           lx: startX + c * bw + bw / 2,
@@ -450,8 +464,8 @@
   }
 
   function spawnParticles(x, y, color, count = 10, speed = 140, size = 4) {
-    if (particles.length > 180) return;
-    const actualCount = Math.min(count, 200 - particles.length);
+    if (particles.length > 90) return;
+    const actualCount = Math.min(count, 95 - particles.length);
     for (let i = 0; i < actualCount; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = (0.3 + Math.random() * 0.7) * speed;
@@ -531,15 +545,16 @@
     const count = Math.max(1, enemyCastle.pigsLeft);
     const pos = getCannonWorldPos(enemyCastle);
 
-    // Fair duel: 60% chance enemy aims through x5 / x20 / x50 gate toward player!
+    // Fair duel: enemy aims through x5 (early levels) or x5/x20 (level 3+) toward player!
     let baseVx, baseVy;
-    if (gates.length > 0 && Math.random() < 0.65) {
-      const chosenGate = gates[Math.floor(Math.random() * gates.length)];
-      const tHalf = 0.88 + Math.random() * 0.1;
+    const eligibleGates = level <= 2 ? gates.filter((g) => g.multiplier <= 5) : gates.filter((g) => g.multiplier <= 20);
+    if (eligibleGates.length > 0 && Math.random() < 0.55) {
+      const chosenGate = eligibleGates[Math.floor(Math.random() * eligibleGates.length)];
+      const tHalf = 0.92 + Math.random() * 0.1;
       baseVx = (chosenGate.x - pos.x) / tHalf;
       baseVy = (chosenGate.y - pos.y - 0.5 * GRAVITY * tHalf * tHalf) / tHalf;
     } else {
-      const targetX = playerCastle.x + (Math.random() - 0.5) * 65;
+      const targetX = playerCastle.x + (Math.random() - 0.5) * 75;
       const targetY = playerCastle.y - 35;
       const flightTime = 1.65 + Math.random() * 0.25;
       baseVx = (targetX - pos.x) / flightTime;
@@ -551,8 +566,8 @@
 
     for (let k = 0; k < count; k++) {
       if (projectiles.length >= MAX_PROJECTILES) break;
-      const spread = count > 1 ? ((k / (count - 1)) - 0.5) * 0.08 : 0;
-      const spdFactor = count > 1 ? 0.96 + (k / (count - 1)) * 0.08 : 1;
+      const spread = count > 1 ? ((k / (count - 1)) - 0.5) * 0.09 : 0;
+      const spdFactor = count > 1 ? 0.95 + (k / (count - 1)) * 0.1 : 1;
       const a = baseAngle + spread;
       const spd = baseSpeed * spdFactor;
 
@@ -562,7 +577,7 @@
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
         fromPlayer: false,
-        damage: 5.5 + Math.floor(level * 0.8),
+        damage: 2.2 + Math.min(2.8, level * 0.35),
         radius: 5.8,
         passedGates: new Set(),
         smokeTimer: k * 0.02
@@ -594,12 +609,13 @@
     const availableSlots = Math.max(0, MAX_PROJECTILES - projectiles.length);
     const desiredExtra = gate.multiplier - 1;
     // Scale visual split cap smoothly when a multi-pig volley hits a gate
-    const perShotCap = projectiles.length > 30 ? 6 : (projectiles.length > 10 ? 12 : SPLIT_VISUAL_CAP);
+    const perShotCap = projectiles.length > 25 ? 5 : (projectiles.length > 8 ? 10 : SPLIT_VISUAL_CAP);
     const actualExtra = Math.min(desiredExtra, perShotCap - 1, availableSlots);
 
     const totalSpawned = 1 + actualExtra;
-    const damageScale = Math.min(gate.multiplier, 14) / totalSpawned;
-    proj.damage = Math.max(2.5, proj.damage * damageScale);
+    const capMult = proj.fromPlayer ? Math.min(gate.multiplier, 10) : Math.min(gate.multiplier, 3.2);
+    const damageScale = capMult / totalSpawned;
+    proj.damage = Math.max(proj.fromPlayer ? 2.2 : 0.9, proj.damage * damageScale);
 
     const baseAngle = Math.atan2(proj.vy, proj.vx);
     const baseSpeed = Math.hypot(proj.vx, proj.vy);
@@ -887,6 +903,7 @@
     avatarResetBtn.addEventListener('click', () => {
       customAvatars.player = null;
       customAvatars.enemy = null;
+      invalidatePigSprites();
       try {
         localStorage.removeItem('angryPig_playerAvatar');
         localStorage.removeItem('angryPig_enemyAvatar');
@@ -1401,10 +1418,17 @@
       const alpha = Math.max(0, bolt.life / bolt.maxLife);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.shadowColor = '#38bdf8';
-      ctx.shadowBlur = 16;
-      ctx.strokeStyle = '#e0f2fe';
       ctx.lineCap = 'round';
+      // Fast outer electric glow without expensive shadowBlur
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      for (const s of bolt.segments) {
+        ctx.lineWidth = s.branch ? 4 : 7;
+        ctx.beginPath();
+        ctx.moveTo(s.x1, s.y1);
+        ctx.lineTo(s.x2, s.y2);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#e0f2fe';
       for (const s of bolt.segments) {
         ctx.lineWidth = s.branch ? 1.5 : 3;
         ctx.beginPath();
@@ -2235,17 +2259,13 @@
 
       const pulse = 0.75 + 0.25 * Math.sin(elapsed * 5);
 
-      // Outer golden glow
-      ctx.shadowColor = '#facc15';
-      ctx.shadowBlur = 18 + g.flash * 20;
+      // Fast outer golden glow (no shadowBlur for 60fps mobile performance)
+      ctx.strokeStyle = `rgba(250, 204, 21, ${0.28 + g.flash * 0.4})`;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(-g.w / 2, -g.h / 2, g.w, g.h);
 
       // Energy field
-      const grad = ctx.createLinearGradient(0, -g.h / 2, 0, g.h / 2);
-      grad.addColorStop(0, 'rgba(250, 204, 21, 0.2)');
-      grad.addColorStop(0.5, `rgba(253, 224, 71, ${0.55 + g.flash * 0.4})`);
-      grad.addColorStop(1, 'rgba(250, 204, 21, 0.2)');
-
-      ctx.fillStyle = grad;
+      ctx.fillStyle = `rgba(253, 224, 71, ${0.42 + g.flash * 0.4})`;
       ctx.fillRect(-g.w / 2, -g.h / 2, g.w, g.h);
 
       // Frame posts
@@ -2254,7 +2274,6 @@
       ctx.strokeRect(-g.w / 2, -g.h / 2, g.w, g.h);
 
       // Top & bottom emitter caps
-      ctx.shadowBlur = 0;
       ctx.fillStyle = '#ca8a04';
       ctx.fillRect(-g.w / 2 - 4, -g.h / 2 - 6, g.w + 8, 8);
       ctx.fillRect(-g.w / 2 - 4, g.h / 2 - 2, g.w + 8, 8);
@@ -2307,12 +2326,35 @@
     ctx.restore();
   }
 
+  function getCachedPigSprite(isPlayer) {
+    const key = isPlayer ? 'player' : 'enemy';
+    if (spriteCache[key]) return spriteCache[key];
+
+    const size = 72;
+    const off = document.createElement('canvas');
+    off.width = size;
+    off.height = size;
+    const octx = off.getContext('2d');
+    drawAngryPig(octx, size / 2, size / 2, 22, {
+      facing: 1,
+      bandColor: isPlayer ? '#2563eb' : '#dc2626',
+      showBand: true,
+      scared: false,
+      avatarImg: isPlayer ? customAvatars.player : customAvatars.enemy
+    });
+    spriteCache[key] = off;
+    return off;
+  }
+
   function drawProjectiles() {
-    const many = projectiles.length > 22;
+    const many = projectiles.length > 18;
+    const pSprite = getCachedPigSprite(true);
+    const eSprite = getCachedPigSprite(false);
+
     for (const p of projectiles) {
       const facing = p.vx >= 0 ? 1 : -1;
       const tilt = Math.max(-0.45, Math.min(0.45, Math.atan2(p.vy, Math.abs(p.vx)) * facing));
-      const r = many ? p.radius * 1.75 : p.radius * 2.25;
+      const r = many ? p.radius * 1.7 : p.radius * 2.15;
 
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -2321,28 +2363,24 @@
       // Fiery rocket aura behind the charging angry pig
       ctx.fillStyle = '#f97316';
       ctx.beginPath();
-      ctx.moveTo(-facing * r * 0.6, -r * 0.55);
-      ctx.lineTo(-facing * r * 2.1, 0);
-      ctx.lineTo(-facing * r * 0.6, r * 0.55);
+      ctx.moveTo(-facing * r * 0.55, -r * 0.5);
+      ctx.lineTo(-facing * r * 1.95, 0);
+      ctx.lineTo(-facing * r * 0.55, r * 0.5);
       ctx.closePath();
       ctx.fill();
 
       ctx.fillStyle = '#fde047';
       ctx.beginPath();
-      ctx.moveTo(-facing * r * 0.5, -r * 0.3);
-      ctx.lineTo(-facing * r * 1.5, 0);
-      ctx.lineTo(-facing * r * 0.5, r * 0.3);
+      ctx.moveTo(-facing * r * 0.45, -r * 0.28);
+      ctx.lineTo(-facing * r * 1.4, 0);
+      ctx.lineTo(-facing * r * 0.45, r * 0.28);
       ctx.closePath();
       ctx.fill();
 
-      // Full expressive Angry Pig face (with headband, glaring eyes, fangs, or custom Q-photo)
-      drawAngryPig(ctx, 0, 0, r, {
-        facing,
-        bandColor: p.fromPlayer ? '#2563eb' : '#dc2626',
-        showBand: true,
-        scared: false,
-        avatarImg: p.fromPlayer ? customAvatars.player : customAvatars.enemy
-      });
+      // Blit cached angry pig sprite (10x faster on mobile than redrawing 25 paths!)
+      const drawSize = r * 3.1;
+      if (facing < 0) ctx.scale(-1, 1);
+      ctx.drawImage(p.fromPlayer ? pSprite : eSprite, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
 
       ctx.restore();
     }

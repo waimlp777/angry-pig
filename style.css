@@ -283,20 +283,23 @@ html, body {
 
 @media (max-height: 500px) {
   #dpad-controls {
-    bottom: 8px;
-    left: 10px;
-    grid-template-columns: repeat(3, 34px);
-    grid-template-rows: repeat(3, 34px);
+    bottom: 6px;
+    left: 8px;
+    grid-template-columns: repeat(3, 30px);
+    grid-template-rows: repeat(3, 30px);
+    gap: 2px;
+    opacity: 0.88;
   }
   .dpad-btn {
-    font-size: 13px;
-    border-radius: 8px;
+    font-size: 12px;
+    border-radius: 7px;
   }
   .fire-btn {
-    bottom: 12px;
-    right: 12px;
-    padding: 9px 16px;
-    font-size: 14px;
+    bottom: 10px;
+    right: 10px;
+    padding: 8px 14px;
+    font-size: 13px;
+    opacity: 0.92;
   }
 }
 
