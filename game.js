@@ -19,6 +19,7 @@
   const enemyHpText = document.getElementById('enemy-hp-text');
   const autofireBtn = document.getElementById('autofire-btn');
   const muteBtn = document.getElementById('mute-btn');
+  const fullscreenBtn = document.getElementById('fullscreen-btn');
   const restartBtn = document.getElementById('restart-btn');
   const aimHint = document.getElementById('aim-hint');
   const modalOverlay = document.getElementById('modal-overlay');
@@ -77,8 +78,10 @@
   let isDragging = false;
   let dragStart = { x: 0, y: 0 };
   let dragCurrent = { x: 0, y: 0 };
+  let dragStartAngle = -Math.PI / 3;
+  let dragStartPower = 560;
   let aimAngle = -Math.PI / 3;
-  let aimPower = 540;
+  let aimPower = 560;
   let hasFiredOnce = false;
 
   // Initialize clouds
@@ -133,23 +136,6 @@
 
     const totalMaxHp = bricks.reduce((sum, b) => sum + b.maxHp, 0);
 
-    // Front protective wall standing in front of the pigs to block incoming bullets
-    const wallOffsetX = isPlayer ? totalWidth / 2 + 26 : -totalWidth / 2 - 26;
-    const wallSegments = [];
-    const segCount = 4;
-    const segH = 22;
-    for (let s = 0; s < segCount; s++) {
-      wallSegments.push({
-        lx: wallOffsetX,
-        ly: -12 - s * segH - segH / 2,
-        w: 16,
-        h: segH - 1.5,
-        hp: isPlayer ? 55 : 35 + lvl * 12,
-        maxHp: isPlayer ? 55 : 35 + lvl * 12,
-        hitFlash: 0
-      });
-    }
-
     return {
       isPlayer,
       x: centerX,
@@ -157,7 +143,6 @@
       angle,
       width: totalWidth + 16,
       bricks,
-      wallSegments,
       totalMaxHp,
       cannonOffset: {
         x: isPlayer ? totalWidth / 2 - 4 : -totalWidth / 2 + 4,
@@ -400,7 +385,7 @@
     }
   }
 
-  // Check projectile vs castle protective wall & bricks
+  // Check projectile vs castle bricks
   function checkCastleCollision(proj, castle) {
     // Transform projectile into castle local space
     const dx = proj.x - castle.x;
@@ -410,33 +395,6 @@
     const lx = dx * cos - dy * sin;
     const ly = dx * sin + dy * cos;
 
-    // 1. Check front protective wall first
-    for (let i = castle.wallSegments.length - 1; i >= 0; i--) {
-      const seg = castle.wallSegments[i];
-      if (
-        lx + proj.radius >= seg.lx - seg.w / 2 &&
-        lx - proj.radius <= seg.lx + seg.w / 2 &&
-        ly + proj.radius >= seg.ly - seg.h / 2 &&
-        ly - proj.radius <= seg.ly + seg.h / 2
-      ) {
-        seg.hp -= proj.damage;
-        seg.hitFlash = 1;
-        const worldHit = castleLocalToWorld(castle, seg.lx, seg.ly);
-        if (seg.hp <= 0) {
-          castle.wallSegments.splice(i, 1);
-          spawnParticles(worldHit.x, worldHit.y, '#94a3b8', 10, 140, 4);
-          triggerShake(3, 0.14);
-          window.soundFX.playExplosion(false);
-        } else {
-          spawnParticles(proj.x, proj.y, '#cbd5e1', 6, 95, 3);
-          triggerShake(1.5, 0.07);
-          window.soundFX.playExplosion(false);
-        }
-        return true;
-      }
-    }
-
-    // 2. Check castle bricks
     for (let i = castle.bricks.length - 1; i >= 0; i--) {
       const b = castle.bricks[i];
       if (
@@ -518,19 +476,19 @@
   }
 
   function updateAimFromDrag() {
-    // Up/Down controls height (angle), Left/Right controls distance (power)
-    const normX = Math.max(0, Math.min(1, (dragCurrent.x - 60) / (W - 120)));
-    const normY = Math.max(0, Math.min(1, (dragCurrent.y - 70) / (H - 140)));
+    // Smooth relative drag: touch anywhere, slide UP/DOWN for height, LEFT/RIGHT for distance
+    const dx = dragCurrent.x - dragStart.x;
+    const dy = dragCurrent.y - dragStart.y;
 
-    // Moving UP (smaller Y) -> steeper/higher angle (-76 deg); moving DOWN -> flatter (-12 deg)
-    const minAngle = -Math.PI * 0.42;
-    const maxAngle = -Math.PI * 0.07;
-    aimAngle = minAngle + normY * (maxAngle - minAngle);
+    const minAngle = -Math.PI * 0.44; // high arc (~ -79 deg)
+    const maxAngle = -Math.PI * 0.07; // low arc (~ -12.6 deg)
+    // Sliding UP (dy < 0) makes angle more negative (higher arc)
+    aimAngle = Math.max(minAngle, Math.min(maxAngle, dragStartAngle + dy * 0.0042));
 
-    // Moving RIGHT (larger X) -> farther (higher power); moving LEFT -> closer
     const minPower = 340;
     const maxPower = 880;
-    aimPower = minPower + normX * (maxPower - minPower);
+    // Sliding RIGHT (dx > 0) increases power (farther)
+    aimPower = Math.max(minPower, Math.min(maxPower, dragStartPower + dx * 1.45));
   }
 
   function onPointerDown(e) {
@@ -540,7 +498,8 @@
     const pos = getCanvasPos(e.clientX, e.clientY);
     dragStart = pos;
     dragCurrent = pos;
-    updateAimFromDrag();
+    dragStartAngle = aimAngle;
+    dragStartPower = aimPower;
   }
 
   function onPointerMove(e) {
@@ -577,6 +536,17 @@
     muteBtn.textContent = muted ? '🔇' : '🔊';
   });
 
+  if (fullscreenBtn) {
+    fullscreenBtn.addEventListener('click', () => {
+      const el = document.documentElement;
+      if (!document.fullscreenElement) {
+        if (el.requestFullscreen) el.requestFullscreen();
+      } else {
+        if (document.exitFullscreen) document.exitFullscreen();
+      }
+    });
+  }
+
   restartBtn.addEventListener('click', () => {
     startLevel(level);
   });
@@ -604,18 +574,12 @@
     if (playerCastle.scaredTimer > 0) playerCastle.scaredTimer = Math.max(0, playerCastle.scaredTimer - dt);
     if (enemyCastle.scaredTimer > 0) enemyCastle.scaredTimer = Math.max(0, enemyCastle.scaredTimer - dt);
 
-    // Brick & wall hit flash decay
+    // Brick hit flash decay
     for (const b of playerCastle.bricks) {
       if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt * 6);
     }
     for (const b of enemyCastle.bricks) {
       if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt * 6);
-    }
-    for (const w of playerCastle.wallSegments) {
-      if (w.hitFlash > 0) w.hitFlash = Math.max(0, w.hitFlash - dt * 6);
-    }
-    for (const w of enemyCastle.wallSegments) {
-      if (w.hitFlash > 0) w.hitFlash = Math.max(0, w.hitFlash - dt * 6);
     }
 
     // Auto-fire when holding screen
@@ -1000,39 +964,6 @@
       scared: isScared
     });
 
-    // 3. Front Protective Wall (blocks incoming bullets in front of the pigs)
-    for (const seg of castle.wallSegments) {
-      const hpRatio = Math.max(0, seg.hp / seg.maxHp);
-      ctx.fillStyle = seg.hitFlash > 0.1
-        ? '#ffffff'
-        : castle.isPlayer ? '#64748b' : '#7f1d1d';
-      ctx.fillRect(seg.lx - seg.w / 2, seg.ly - seg.h / 2, seg.w, seg.h);
-
-      // Metallic rim & team stripe
-      ctx.fillStyle = castle.isPlayer ? '#38bdf8' : '#f87171';
-      ctx.fillRect(
-        seg.lx + (castle.isPlayer ? seg.w / 2 - 4 : -seg.w / 2),
-        seg.ly - seg.h / 2 + 2,
-        4,
-        seg.h - 4
-      );
-
-      // Cracks when damaged
-      if (hpRatio < 0.65) {
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(seg.lx - 4, seg.ly - 5);
-        ctx.lineTo(seg.lx + 2, seg.ly + 1);
-        ctx.lineTo(seg.lx - 2, seg.ly + 6);
-        ctx.stroke();
-      }
-
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(seg.lx - seg.w / 2, seg.ly - seg.h / 2, seg.w, seg.h);
-    }
-
     ctx.restore();
   }
 
@@ -1281,17 +1212,20 @@
     const vy = Math.sin(aimAngle) * aimPower;
 
     ctx.save();
-    for (let i = 1; i <= 22; i++) {
+    for (let i = 1; i <= 28; i++) {
       const t = i * 0.055;
       const px = start.x + vx * t;
       const py = start.y + vy * t + 0.5 * GRAVITY * t * t;
       if (py > getTerrainY(px)) break;
 
-      const alpha = Math.max(0.15, 1 - i / 24);
+      const alpha = Math.max(0.25, 1 - i / 30);
       ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+      ctx.strokeStyle = `rgba(15, 23, 42, ${alpha * 0.7})`;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(px, py, Math.max(2, 4.5 - i * 0.1), 0, Math.PI * 2);
+      ctx.arc(px, py, Math.max(2.6, 5.2 - i * 0.08), 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     }
     ctx.restore();
   }

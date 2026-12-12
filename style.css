@@ -20,21 +20,22 @@ html, body {
 
 #game-wrapper {
   position: relative;
-  /* Maintain 16:9 landscape aspect ratio within viewport */
-  aspect-ratio: 16 / 9;
   width: 100vw;
+  height: 100dvh;
   max-width: 100vw;
   max-height: 100dvh;
   background: #1e293b;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
   overflow: hidden;
   touch-action: none;
 }
 
-@media (min-aspect-ratio: 16/9) {
+/* On large desktop screens, keep a clean 16:9 frame */
+@media (min-width: 1024px) and (min-height: 600px) {
   #game-wrapper {
-    height: 100dvh;
+    aspect-ratio: 16 / 9;
     width: auto;
+    height: min(100dvh, 56.25vw);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
   }
 }
 
@@ -185,6 +186,36 @@ html, body {
 
 #aim-hint.fade {
   opacity: 0;
+}
+
+/* Compact HUD on mobile landscape so it never blocks the center gates */
+@media (max-height: 500px) {
+  #hud {
+    padding: 6px 12px 4px;
+    gap: 5px;
+  }
+  .level-badge, .icon-btn {
+    font-size: 12px;
+    padding: 4px 8px;
+  }
+  .hp-bars {
+    gap: 44px;
+  }
+  .hp-label {
+    font-size: 12px;
+  }
+  .hp-track {
+    height: 14px;
+    border-width: 2px;
+  }
+  .vs-badge {
+    display: none;
+  }
+  #aim-hint {
+    bottom: 6px;
+    font-size: 11px;
+    padding: 4px 10px;
+  }
 }
 
 /* Modal */
