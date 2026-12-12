@@ -586,10 +586,10 @@
           if (screen.orientation && screen.orientation.lock) {
             screen.orientation.lock('landscape').catch(() => {});
           }
-          fullscreenBtn.textContent = '🗗';
+          fullscreenBtn.textContent = '退出全屏';
         } else {
           if (document.exitFullscreen) await document.exitFullscreen();
-          fullscreenBtn.textContent = '⛶';
+          fullscreenBtn.textContent = '⛶ 全屏';
         }
       } catch (_) {}
     });
