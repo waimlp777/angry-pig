@@ -5,6 +5,7 @@ class SoundFX {
     this.muted = false;
     this.lastExplosionTime = 0;
     this.lastMultiplyTime = 0;
+    this.lastLaughTime = 0;
   }
 
   init() {
@@ -152,6 +153,106 @@ class SoundFX {
       osc.start(t);
       osc.stop(t + 0.32);
     });
+  }
+
+  // Loud cheeky mocking pig laugh ("HA-HA-HA-HA-HA!")
+  playLaugh() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    if (now - this.lastLaughTime < 1.0) return;
+    this.lastLaughTime = now;
+
+    // 5 bouncy "HA!" bursts with nasal piggy harmonic layer
+    const bursts = [
+      { offset: 0.0, f1: 420, f2: 260, dur: 0.13 },
+      { offset: 0.15, f1: 480, f2: 290, dur: 0.13 },
+      { offset: 0.30, f1: 520, f2: 310, dur: 0.13 },
+      { offset: 0.46, f1: 460, f2: 270, dur: 0.14 },
+      { offset: 0.63, f1: 560, f2: 320, dur: 0.24 }
+    ];
+
+    bursts.forEach((b) => {
+      const t = now + b.offset;
+
+      // Main bright laugh voice
+      const osc1 = this.ctx.createOscillator();
+      const gain1 = this.ctx.createGain();
+      osc1.type = 'sawtooth';
+      osc1.frequency.setValueAtTime(b.f1, t);
+      osc1.frequency.exponentialRampToValueAtTime(b.f2, t + b.dur);
+
+      // Nasal formant filter for comical "piggy laugh" tone
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(950, t);
+      filter.Q.setValueAtTime(2.2, t);
+
+      gain1.gain.setValueAtTime(0.001, t);
+      gain1.gain.linearRampToValueAtTime(0.38, t + 0.02);
+      gain1.gain.exponentialRampToValueAtTime(0.001, t + b.dur);
+
+      osc1.connect(filter);
+      filter.connect(gain1);
+      gain1.connect(this.ctx.destination);
+      osc1.start(t);
+      osc1.stop(t + b.dur + 0.02);
+
+      // Sub-harmonic punch so it sounds loud and hearty on phone speakers
+      const osc2 = this.ctx.createOscillator();
+      const gain2 = this.ctx.createGain();
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(b.f1 * 0.5, t);
+      osc2.frequency.exponentialRampToValueAtTime(b.f2 * 0.5, t + b.dur);
+
+      gain2.gain.setValueAtTime(0.001, t);
+      gain2.gain.linearRampToValueAtTime(0.28, t + 0.02);
+      gain2.gain.exponentialRampToValueAtTime(0.001, t + b.dur);
+
+      osc2.connect(gain2);
+      gain2.connect(this.ctx.destination);
+      osc2.start(t);
+      osc2.stop(t + b.dur + 0.02);
+    });
+  }
+
+  // Deep rumbling thunderclap for night lightning
+  playThunder() {
+    if (this.muted) return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
+
+    const now = this.ctx.currentTime;
+    const duration = 1.15;
+    const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.06 * white) / 1.06; // brown-ish rumble
+      const env = Math.pow(1 - i / bufferSize, 1.3);
+      data[i] = last * 3.5 * env;
+    }
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(280, now);
+    filter.frequency.exponentialRampToValueAtTime(55, now + duration);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.32, now + 0.06);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    noise.start(now);
   }
 }
 

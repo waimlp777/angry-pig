@@ -6,7 +6,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#0ea5e9" />
+  <meta name="theme-color" content="#000000" />
   <link rel="manifest" href="manifest.json" />
   <title>Angry Pig | 憤怒小豬對轟</title>
   <link rel="stylesheet" href="style.css" />
@@ -20,7 +20,8 @@
       <div class="hud-top">
         <div class="level-badge">關卡 <span id="level-num">1</span></div>
         <div class="hud-controls">
-          <button id="autofire-btn" class="icon-btn" title="自動連射開關">連射: 關</button>
+          <button id="autofire-btn" class="icon-btn" title="切換回合追蹤或自由連射">🎬 回合追蹤</button>
+          <button id="avatar-btn" class="icon-btn" title="自訂Q版相片頭像">📷 頭像</button>
           <button id="mute-btn" class="icon-btn" title="音效開關">🔊</button>
           <button id="fullscreen-btn" class="icon-btn" title="全螢幕">⛶ 全屏</button>
           <button id="restart-btn" class="icon-btn" title="重新開始">↻</button>
@@ -30,7 +31,7 @@
       <div class="hp-bars">
         <div class="hp-group player-hp">
           <div class="hp-label">
-            <span>🐷 藍豬堡壘</span>
+            <span>🐷 藍色坦克小豬</span>
             <span id="player-hp-text">100%</span>
           </div>
           <div class="hp-track">
@@ -42,7 +43,7 @@
 
         <div class="hp-group enemy-hp">
           <div class="hp-label">
-            <span>🐗 紅豬堡壘</span>
+            <span>🐗 紅色坦克小豬</span>
             <span id="enemy-hp-text">100%</span>
           </div>
           <div class="hp-track">
@@ -52,8 +53,17 @@
       </div>
     </div>
 
-    <!-- Bottom Hint -->
-    <div id="aim-hint">上下拖曳調高低，左右拖曳調遠近，放手發射小豬炮彈！</div>
+    <!-- Bottom Hint / Turn Status -->
+    <div id="aim-hint">🔵 藍豬回合：用方向掣或拖曳瞄準，按發射！</div>
+
+    <!-- On-Screen D-Pad & Fire Button (for easy mobile & PC control) -->
+    <div id="dpad-controls">
+      <button id="btn-up" class="dpad-btn up" aria-label="調高">▲</button>
+      <button id="btn-left" class="dpad-btn left" aria-label="調近">◀</button>
+      <button id="btn-right" class="dpad-btn right" aria-label="調遠">▶</button>
+      <button id="btn-down" class="dpad-btn down" aria-label="調低">▼</button>
+    </div>
+    <button id="fire-btn" class="fire-btn" aria-label="發射">🚀 發射</button>
 
     <!-- Victory / Defeat Overlay -->
     <div id="modal-overlay" class="hidden">
@@ -64,6 +74,28 @@
         <div class="modal-actions">
           <button id="modal-primary-btn" class="btn-primary">下一關</button>
           <button id="modal-secondary-btn" class="btn-secondary">重新開始</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Custom Q-Version Photo Avatar Modal -->
+    <div id="avatar-modal" class="hidden">
+      <div class="modal-card avatar-card">
+        <h2>📷 自訂 Q 版小豬頭像</h2>
+        <p>揀你嘅相片，自動加上豬耳、戰鬥頭帶同生氣／驚慌表情！</p>
+        <div class="avatar-pickers">
+          <label class="avatar-pick-btn blue">
+            <span>🐷 換藍豬相片（我方）</span>
+            <input id="player-avatar-input" type="file" accept="image/*" hidden />
+          </label>
+          <label class="avatar-pick-btn red">
+            <span>🐗 換紅豬相片（敵方）</span>
+            <input id="enemy-avatar-input" type="file" accept="image/*" hidden />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button id="avatar-reset-btn" class="btn-secondary">還原預設小豬</button>
+          <button id="avatar-close-btn" class="btn-primary">完成返回遊戲</button>
         </div>
       </div>
     </div>

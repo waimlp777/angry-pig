@@ -218,8 +218,91 @@ html, body {
   }
 }
 
+/* On-screen D-Pad & Fire Button */
+#dpad-controls {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  display: grid;
+  grid-template-columns: repeat(3, 40px);
+  grid-template-rows: repeat(3, 40px);
+  gap: 3px;
+  z-index: 10;
+  touch-action: none;
+}
+
+.dpad-btn {
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  border-radius: 10px;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(4px);
+  touch-action: none;
+  transition: transform 0.08s, background 0.1s;
+}
+
+.dpad-btn:active,
+.dpad-btn.pressed {
+  background: rgba(56, 189, 248, 0.85);
+  color: #0f172a;
+  transform: scale(0.92);
+}
+
+.dpad-btn.up { grid-column: 2; grid-row: 1; }
+.dpad-btn.left { grid-column: 1; grid-row: 2; }
+.dpad-btn.right { grid-column: 3; grid-row: 2; }
+.dpad-btn.down { grid-column: 2; grid-row: 3; }
+
+.fire-btn {
+  position: absolute;
+  bottom: 22px;
+  right: 18px;
+  background: linear-gradient(135deg, #facc15, #f97316);
+  color: #0f172a;
+  border: 2.5px solid #fef08a;
+  border-radius: 999px;
+  padding: 12px 20px;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+  z-index: 10;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  touch-action: none;
+  transition: transform 0.08s;
+}
+
+.fire-btn:active {
+  transform: scale(0.92);
+}
+
+@media (max-height: 500px) {
+  #dpad-controls {
+    bottom: 8px;
+    left: 10px;
+    grid-template-columns: repeat(3, 34px);
+    grid-template-rows: repeat(3, 34px);
+  }
+  .dpad-btn {
+    font-size: 13px;
+    border-radius: 8px;
+  }
+  .fire-btn {
+    bottom: 12px;
+    right: 12px;
+    padding: 9px 16px;
+    font-size: 14px;
+  }
+}
+
 /* Modal */
-#modal-overlay {
+#modal-overlay,
+#avatar-modal {
   position: absolute;
   inset: 0;
   background: rgba(15, 23, 42, 0.72);
@@ -231,8 +314,40 @@ html, body {
   padding: 20px;
 }
 
-#modal-overlay.hidden {
+#modal-overlay.hidden,
+#avatar-modal.hidden {
   display: none;
+}
+
+.avatar-pickers {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.avatar-pick-btn {
+  display: block;
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  color: #ffffff;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  transition: transform 0.1s;
+}
+
+.avatar-pick-btn:active {
+  transform: scale(0.96);
+}
+
+.avatar-pick-btn.blue {
+  background: linear-gradient(135deg, #2563eb, #0ea5e9);
+}
+
+.avatar-pick-btn.red {
+  background: linear-gradient(135deg, #dc2626, #f97316);
 }
 
 .modal-card {

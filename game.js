@@ -9,7 +9,7 @@
   // Physics & limits
   const GRAVITY = 420;
   const MAX_PROJECTILES = 300;
-  const SPLIT_VISUAL_CAP = 20;
+  const SPLIT_VISUAL_CAP = 50;
 
   // DOM elements
   const levelNumEl = document.getElementById('level-num');
@@ -18,6 +18,7 @@
   const playerHpText = document.getElementById('player-hp-text');
   const enemyHpText = document.getElementById('enemy-hp-text');
   const autofireBtn = document.getElementById('autofire-btn');
+  const avatarBtn = document.getElementById('avatar-btn');
   const muteBtn = document.getElementById('mute-btn');
   const fullscreenBtn = document.getElementById('fullscreen-btn');
   const restartBtn = document.getElementById('restart-btn');
@@ -28,6 +29,55 @@
   const modalDesc = document.getElementById('modal-desc');
   const modalPrimaryBtn = document.getElementById('modal-primary-btn');
   const modalSecondaryBtn = document.getElementById('modal-secondary-btn');
+  const avatarModal = document.getElementById('avatar-modal');
+  const playerAvatarInput = document.getElementById('player-avatar-input');
+  const enemyAvatarInput = document.getElementById('enemy-avatar-input');
+  const avatarResetBtn = document.getElementById('avatar-reset-btn');
+  const avatarCloseBtn = document.getElementById('avatar-close-btn');
+
+  // Custom Q-version photo avatars (persisted in localStorage)
+  const customAvatars = { player: null, enemy: null };
+
+  function loadStoredAvatar(key, targetProp) {
+    try {
+      const dataUrl = localStorage.getItem(key);
+      if (dataUrl) {
+        const img = new Image();
+        img.onload = () => { customAvatars[targetProp] = img; };
+        img.src = dataUrl;
+      }
+    } catch (_) {}
+  }
+  loadStoredAvatar('angryPig_playerAvatar', 'player');
+  loadStoredAvatar('angryPig_enemyAvatar', 'enemy');
+
+  function handleAvatarFile(file, storageKey, targetProp) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const rawImg = new Image();
+      rawImg.onload = () => {
+        // Center-crop to 160x160 square for crisp, fast Q-version rendering
+        const size = 160;
+        const off = document.createElement('canvas');
+        off.width = size;
+        off.height = size;
+        const octx = off.getContext('2d');
+        const minSide = Math.min(rawImg.width, rawImg.height);
+        const sx = (rawImg.width - minSide) / 2;
+        const sy = (rawImg.height - minSide) / 2;
+        octx.drawImage(rawImg, sx, sy, minSide, minSide, 0, 0, size, size);
+        const dataUrl = off.toDataURL('image/jpeg', 0.85);
+
+        const finalImg = new Image();
+        finalImg.onload = () => { customAvatars[targetProp] = finalImg; };
+        finalImg.src = dataUrl;
+        try { localStorage.setItem(storageKey, dataUrl); } catch (_) {}
+      };
+      rawImg.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
 
   // Resize canvas with DPR and match container aspect ratio (1:1 square pixels)
   function resizeCanvas() {
@@ -62,7 +112,7 @@
     }
     if (gates.length === 3) {
       const hillTopY = getTerrainY(W / 2);
-      const offsets = [-210, -130, -48];
+      const offsets = [-126, -76, -26];
       gates.forEach((g, idx) => {
         g.baseX = W / 2;
         g.x = W / 2;
@@ -76,14 +126,48 @@
     return isPlayer ? margin : W - margin - 10;
   }
 
-  // Terrain: tall arched hill in the center, anchored near the bottom
-  function getTerrainY(x) {
-    const base = H - 68;
-    const hillHeight = W < 800 ? 150 : 175;
+  // Destructible tall mountain heightmap
+  const TERRAIN_STEP = 4;
+  const TERRAIN_MIN_X = -400;
+  let terrainHeights = [];
+  let terrainBaseY = H - 68;
+
+  function initTerrain() {
+    terrainBaseY = H - 68;
+    const hillHeight = W < 800 ? 235 : 265; // Super tall mountain!
     const center = W / 2;
-    const sigma = Math.min(175, W * 0.175);
-    const dx = x - center;
-    return base - hillHeight * Math.exp(-(dx * dx) / (2 * sigma * sigma));
+    const sigma = Math.min(155, W * 0.155);
+    const maxX = Math.max(W + 400, 2000);
+    const count = Math.ceil((maxX - TERRAIN_MIN_X) / TERRAIN_STEP) + 1;
+    terrainHeights = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const x = TERRAIN_MIN_X + i * TERRAIN_STEP;
+      const dx = x - center;
+      terrainHeights[i] = terrainBaseY - hillHeight * Math.exp(-(dx * dx) / (2 * sigma * sigma));
+    }
+  }
+
+  function getTerrainY(x) {
+    if (terrainHeights.length === 0) return H - 68;
+    const fIdx = (x - TERRAIN_MIN_X) / TERRAIN_STEP;
+    const idx = Math.floor(fIdx);
+    if (idx < 0) return terrainHeights[0];
+    if (idx >= terrainHeights.length - 1) return terrainHeights[terrainHeights.length - 1];
+    const t = fIdx - idx;
+    return terrainHeights[idx] * (1 - t) + terrainHeights[idx + 1] * t;
+  }
+
+  function carveTerrain(hitX, radius = 26, depth = 30) {
+    const startIdx = Math.max(0, Math.floor((hitX - radius - TERRAIN_MIN_X) / TERRAIN_STEP));
+    const endIdx = Math.min(terrainHeights.length - 1, Math.ceil((hitX + radius - TERRAIN_MIN_X) / TERRAIN_STEP));
+    for (let i = startIdx; i <= endIdx; i++) {
+      const x = TERRAIN_MIN_X + i * TERRAIN_STEP;
+      const dist = Math.abs(x - hitX);
+      if (dist < radius) {
+        const factor = Math.sqrt(1 - (dist / radius) * (dist / radius));
+        terrainHeights[i] = Math.min(terrainBaseY, terrainHeights[i] + depth * factor);
+      }
+    }
   }
 
   function getTerrainSlopeAngle(x) {
@@ -94,7 +178,21 @@
 
   // Game state
   let level = 1;
-  let gameState = 'playing'; // 'playing' | 'won' | 'lost'
+  let gameState = 'playing'; // 'playing' | 'rescuing' | 'won' | 'lost'
+  let rescuePhase = 'driving'; // 'driving' | 'walking' | 'freed'
+  let rescueTimer = 0;
+  let princessRescued = false;
+  let heroPigActive = false;
+  let heroPigX = 0;
+  let heroPigY = 0;
+  let turnBasedMode = true; // default: cinematic turn-by-turn camera tracking
+  let turn = 'player'; // 'player' | 'enemy'
+  let turnPhase = 'aiming'; // 'aiming' | 'flying' | 'reaction'
+  let reactionTimer = 0;
+  let enemyThinkTimer = 0.75;
+  let volleySplit = false;
+  let volleyHitCastle = false;
+
   let autoFire = false;
   let autoFireTimer = 0;
   let playerCooldown = 0;
@@ -102,6 +200,19 @@
   let shakeTime = 0;
   let shakeIntensity = 0;
   let elapsed = 0;
+  let lightningTimer = 2.8;
+  let lightningFlash = 0;
+  let lightningBolts = [];
+
+  // Cinematic camera
+  const camera = {
+    x: W / 2,
+    y: H / 2,
+    zoom: 1,
+    targetX: W / 2,
+    targetY: H / 2,
+    targetZoom: 1
+  };
 
   let playerCastle = null;
   let enemyCastle = null;
@@ -120,6 +231,7 @@
   let aimAngle = -Math.PI / 3;
   let aimPower = 560;
   let hasFiredOnce = false;
+  const dpadState = { up: false, down: false, left: false, right: false };
 
   // Initialize clouds
   for (let i = 0; i < 7; i++) {
@@ -186,7 +298,10 @@
         y: -18 - rows * bh + 8
       },
       recoil: 0,
-      scaredTimer: 0
+      scaredTimer: 0,
+      laughTimer: 0,
+      maxPigs: 10,
+      pigsLeft: 10
     };
   }
 
@@ -204,22 +319,22 @@
     return castleLocalToWorld(castle, castle.cannonOffset.x, castle.cannonOffset.y);
   }
 
-  // Create 3 stacked multiplier gates above the hill: Top x10, Middle x8, Bottom x5
+  // Create 3 stacked multiplier gates above the super-tall mountain: Top x50, Middle x20, Bottom x5
   function createGates(lvl) {
     const hillTopY = getTerrainY(W / 2);
-    const amp = lvl >= 2 ? 10 : 5;
+    const amp = lvl >= 2 ? 6 : 3;
     const spd = 1.2 + Math.min(1.0, lvl * 0.12);
 
     return [
       {
         id: 1,
         baseX: W / 2,
-        baseY: hillTopY - 210,
+        baseY: hillTopY - 126,
         x: W / 2,
-        y: hillTopY - 210,
+        y: hillTopY - 126,
         w: 24,
-        h: 62,
-        multiplier: 10,
+        h: 42,
+        multiplier: 50,
         moveAmpY: amp,
         moveSpeed: spd,
         phase: 0,
@@ -228,12 +343,12 @@
       {
         id: 2,
         baseX: W / 2,
-        baseY: hillTopY - 130,
+        baseY: hillTopY - 76,
         x: W / 2,
-        y: hillTopY - 130,
+        y: hillTopY - 76,
         w: 24,
-        h: 66,
-        multiplier: 8,
+        h: 44,
+        multiplier: 20,
         moveAmpY: amp,
         moveSpeed: spd,
         phase: 0.6,
@@ -242,11 +357,11 @@
       {
         id: 3,
         baseX: W / 2,
-        baseY: hillTopY - 48,
+        baseY: hillTopY - 26,
         x: W / 2,
-        y: hillTopY - 48,
+        y: hillTopY - 26,
         w: 24,
-        h: 70,
+        h: 46,
         multiplier: 5,
         moveAmpY: amp,
         moveSpeed: spd,
@@ -256,12 +371,28 @@
     ];
   }
 
+  function getLightningCeilingY() {
+    const hillTopY = getTerrainY(W / 2);
+    return Math.max(46, hillTopY - 166);
+  }
+
+  function setTurnHint(text) {
+    if (!aimHint) return;
+    aimHint.classList.remove('fade');
+    aimHint.textContent = text;
+  }
+
   function startLevel(lvl) {
     level = lvl;
     gameState = 'playing';
+    rescuePhase = 'driving';
+    rescueTimer = 0;
+    princessRescued = false;
+    heroPigActive = false;
     levelNumEl.textContent = level;
     modalOverlay.classList.add('hidden');
 
+    initTerrain();
     playerCastle = createCastle(true, level);
     enemyCastle = createCastle(false, level);
     gates = createGates(level);
@@ -270,21 +401,47 @@
     floatingTexts = [];
     playerCooldown = 0;
     enemyFireTimer = Math.max(1.8, 3.4 - level * 0.15);
+
+    turn = 'player';
+    turnPhase = 'aiming';
+    reactionTimer = 0;
+    enemyThinkTimer = 0.8;
+    volleySplit = false;
+    volleyHitCastle = false;
+    camera.x = W / 2;
+    camera.y = H / 2;
+    camera.zoom = 1;
+    camera.targetX = W / 2;
+    camera.targetY = H / 2;
+    camera.targetZoom = 1;
+
+    setTurnHint(
+      turnBasedMode
+        ? '🔵 藍豬回合：上下調高低、左右調遠近，放手發射！'
+        : '⚡ 連射模式：按住畫面即可自動連射！'
+    );
     updateHpUI();
   }
 
   function updateHpUI() {
-    const calcRatio = (castle) => {
+    const updateCastlePigs = (castle) => {
       const cur = castle.bricks.reduce((s, b) => s + Math.max(0, b.hp), 0);
-      return Math.max(0, Math.min(1, cur / castle.totalMaxHp));
+      const ratio = Math.max(0, Math.min(1, cur / castle.totalMaxHp));
+      const newPigs = cur <= 0 ? 0 : Math.max(1, Math.ceil(ratio * castle.maxPigs));
+      if (newPigs < castle.pigsLeft) {
+        const lost = castle.pigsLeft - newPigs;
+        spawnFloatingText(castle.x, castle.y - 95, `-${lost} 隻豬!`, castle.isPlayer ? '#60a5fa' : '#f87171');
+      }
+      castle.pigsLeft = newPigs;
+      return ratio;
     };
-    const pRatio = calcRatio(playerCastle);
-    const eRatio = calcRatio(enemyCastle);
+    const pRatio = updateCastlePigs(playerCastle);
+    const eRatio = updateCastlePigs(enemyCastle);
 
     playerHpFill.style.width = `${(pRatio * 100).toFixed(1)}%`;
     enemyHpFill.style.width = `${(eRatio * 100).toFixed(1)}%`;
-    playerHpText.textContent = `${Math.ceil(pRatio * 100)}%`;
-    enemyHpText.textContent = `${Math.ceil(eRatio * 100)}%`;
+    playerHpText.textContent = `${playerCastle.pigsLeft}隻 (${Math.ceil(pRatio * 100)}%)`;
+    enemyHpText.textContent = `${enemyCastle.pigsLeft}隻 (${Math.ceil(eRatio * 100)}%)`;
   }
 
   function triggerShake(intensity, duration = 0.16) {
@@ -293,7 +450,9 @@
   }
 
   function spawnParticles(x, y, color, count = 10, speed = 140, size = 4) {
-    for (let i = 0; i < count; i++) {
+    if (particles.length > 180) return;
+    const actualCount = Math.min(count, 200 - particles.length);
+    for (let i = 0; i < actualCount; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = (0.3 + Math.random() * 0.7) * speed;
       particles.push({
@@ -323,30 +482,43 @@
 
   function firePlayerRocket() {
     if (gameState !== 'playing' || playerCooldown > 0) return;
+    if (turnBasedMode && (turn !== 'player' || turnPhase !== 'aiming')) return;
     if (projectiles.length >= MAX_PROJECTILES) return;
 
+    const count = Math.max(1, playerCastle.pigsLeft);
     const pos = getCannonWorldPos(playerCastle);
-    const vx = Math.cos(aimAngle) * aimPower;
-    const vy = Math.sin(aimAngle) * aimPower;
 
-    projectiles.push({
-      x: pos.x + Math.cos(aimAngle) * 18,
-      y: pos.y + Math.sin(aimAngle) * 18,
-      vx,
-      vy,
-      fromPlayer: true,
-      damage: 14,
-      radius: 5.5,
-      passedGates: new Set(),
-      smokeTimer: 0
-    });
+    for (let k = 0; k < count; k++) {
+      if (projectiles.length >= MAX_PROJECTILES) break;
+      const spread = count > 1 ? ((k / (count - 1)) - 0.5) * 0.08 : 0;
+      const spdFactor = count > 1 ? 0.96 + (k / (count - 1)) * 0.08 : 1;
+      const a = aimAngle + spread;
+      const spd = aimPower * spdFactor;
+
+      projectiles.push({
+        x: pos.x + Math.cos(a) * 18 - k * 2,
+        y: pos.y + Math.sin(a) * 18,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        fromPlayer: true,
+        damage: 6.5,
+        radius: 5.5,
+        passedGates: new Set(),
+        smokeTimer: k * 0.02
+      });
+    }
 
     playerCastle.recoil = 8;
-    playerCooldown = autoFire ? 0.32 : 0.28;
-    spawnParticles(pos.x + Math.cos(aimAngle) * 18, pos.y + Math.sin(aimAngle) * 18, '#fde047', 6, 90, 3.5);
+    playerCooldown = autoFire ? 0.36 : 0.28;
+    spawnParticles(pos.x + Math.cos(aimAngle) * 18, pos.y + Math.sin(aimAngle) * 18, '#fde047', 8, 100, 3.5);
     window.soundFX.playLaunch(false);
 
-    if (!hasFiredOnce) {
+    if (turnBasedMode) {
+      turnPhase = 'flying';
+      volleySplit = false;
+      volleyHitCastle = false;
+      setTurnHint(`🚀 ${count} 隻藍豬出擊！`);
+    } else if (!hasFiredOnce) {
       hasFiredOnce = true;
       aimHint.classList.add('fade');
     }
@@ -356,47 +528,78 @@
     if (gameState !== 'playing') return;
     if (projectiles.length >= MAX_PROJECTILES) return;
 
+    const count = Math.max(1, enemyCastle.pigsLeft);
     const pos = getCannonWorldPos(enemyCastle);
-    // Aim toward player castle with slight randomness
-    const targetX = playerCastle.x + (Math.random() - 0.5) * 55;
-    const targetY = playerCastle.y - 35;
 
-    // Solve ballistic arc with fixed flight time
-    const flightTime = 1.65 + Math.random() * 0.25;
-    const vx = (targetX - pos.x) / flightTime;
-    const vy = (targetY - pos.y - 0.5 * GRAVITY * flightTime * flightTime) / flightTime;
+    // Fair duel: 60% chance enemy aims through x5 / x20 / x50 gate toward player!
+    let baseVx, baseVy;
+    if (gates.length > 0 && Math.random() < 0.65) {
+      const chosenGate = gates[Math.floor(Math.random() * gates.length)];
+      const tHalf = 0.88 + Math.random() * 0.1;
+      baseVx = (chosenGate.x - pos.x) / tHalf;
+      baseVy = (chosenGate.y - pos.y - 0.5 * GRAVITY * tHalf * tHalf) / tHalf;
+    } else {
+      const targetX = playerCastle.x + (Math.random() - 0.5) * 65;
+      const targetY = playerCastle.y - 35;
+      const flightTime = 1.65 + Math.random() * 0.25;
+      baseVx = (targetX - pos.x) / flightTime;
+      baseVy = (targetY - pos.y - 0.5 * GRAVITY * flightTime * flightTime) / flightTime;
+    }
 
-    projectiles.push({
-      x: pos.x - 16,
-      y: pos.y - 6,
-      vx,
-      vy,
-      fromPlayer: false,
-      damage: 10 + Math.floor(level * 1.5),
-      radius: 6,
-      passedGates: new Set(),
-      smokeTimer: 0
-    });
+    const baseAngle = Math.atan2(baseVy, baseVx);
+    const baseSpeed = Math.hypot(baseVx, baseVy);
+
+    for (let k = 0; k < count; k++) {
+      if (projectiles.length >= MAX_PROJECTILES) break;
+      const spread = count > 1 ? ((k / (count - 1)) - 0.5) * 0.08 : 0;
+      const spdFactor = count > 1 ? 0.96 + (k / (count - 1)) * 0.08 : 1;
+      const a = baseAngle + spread;
+      const spd = baseSpeed * spdFactor;
+
+      projectiles.push({
+        x: pos.x - 16 + k * 2,
+        y: pos.y - 6,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        fromPlayer: false,
+        damage: 5.5 + Math.floor(level * 0.8),
+        radius: 5.8,
+        passedGates: new Set(),
+        smokeTimer: k * 0.02
+      });
+    }
 
     enemyCastle.recoil = 8;
     window.soundFX.playLaunch(true);
+
+    if (turnBasedMode) {
+      turnPhase = 'flying';
+      volleySplit = false;
+      volleyHitCastle = false;
+      setTurnHint(`🐗 ${count} 隻紅豬反擊！`);
+    }
   }
 
-  // Handle multiplier gate split
+  // Handle multiplier gate split (works fairly for BOTH sides!)
   function splitProjectile(proj, gate) {
     gate.flash = 1.0;
+    volleySplit = true;
+    if (turnBasedMode) {
+      setTurnHint(`🔥 穿過 x${gate.multiplier} 閘門！大量小豬傾瀉！`);
+    }
     window.soundFX.playMultiply();
     spawnFloatingText(gate.x, gate.y - gate.h / 2 - 10, `x${gate.multiplier}!`, '#fde047');
     spawnParticles(proj.x, proj.y, '#facc15', 10, 120, 3.5);
 
     const availableSlots = Math.max(0, MAX_PROJECTILES - projectiles.length);
     const desiredExtra = gate.multiplier - 1;
-    const actualExtra = Math.min(desiredExtra, SPLIT_VISUAL_CAP - 1, availableSlots);
+    // Scale visual split cap smoothly when a multi-pig volley hits a gate
+    const perShotCap = projectiles.length > 30 ? 6 : (projectiles.length > 10 ? 12 : SPLIT_VISUAL_CAP);
+    const actualExtra = Math.min(desiredExtra, perShotCap - 1, availableSlots);
 
-    // Preserve total damage even when visually capped
     const totalSpawned = 1 + actualExtra;
-    const damageScale = gate.multiplier / totalSpawned;
-    proj.damage *= damageScale;
+    const damageScale = Math.min(gate.multiplier, 14) / totalSpawned;
+    proj.damage = Math.max(2.5, proj.damage * damageScale);
 
     const baseAngle = Math.atan2(proj.vy, proj.vx);
     const baseSpeed = Math.hypot(proj.vx, proj.vy);
@@ -440,9 +643,11 @@
         ly + proj.radius >= b.ly - b.h / 2 &&
         ly - proj.radius <= b.ly + b.h / 2
       ) {
-        // Apply splash damage to nearby bricks slightly, full damage to hit brick
+        // Apply damage to hit brick
         b.hp -= proj.damage;
         b.hitFlash = 1;
+        volleyHitCastle = true;
+        castle.scaredTimer = Math.max(castle.scaredTimer, 1.0);
 
         const worldHit = castleLocalToWorld(castle, b.lx, b.ly);
         const color = castle.isPlayer ? '#60a5fa' : '#f87171';
@@ -475,9 +680,16 @@
     const playerCoresLeft = playerCastle.bricks.filter((b) => b.isCore).length;
 
     if (enemyCoresLeft === 0 || enemyCastle.bricks.length === 0) {
-      gameState = 'won';
-      window.soundFX.playVictory();
-      showModal(true);
+      gameState = 'rescuing';
+      rescuePhase = 'driving';
+      rescueTimer = 0;
+      princessRescued = false;
+      projectiles = [];
+      playerCastle.scaredTimer = 0;
+      playerCastle.laughTimer = 0;
+      enemyCastle.scaredTimer = 0;
+      enemyCastle.laughTimer = 0;
+      setTurnHint('🚜 擊敗紅豬！駕駛藍色坦克過山救公主！');
     } else if (playerBricksLeft === 0 || playerCoresLeft === 0) {
       gameState = 'lost';
       window.soundFX.playDefeat();
@@ -488,15 +700,15 @@
   function showModal(won) {
     modalOverlay.classList.remove('hidden');
     if (won) {
-      modalIcon.textContent = '🐷🏆';
-      modalTitle.textContent = `第 ${level} 關勝利！`;
-      modalDesc.textContent = '紅豬堡壘已被轟飛，藍豬軍團大獲全勝！';
+      modalIcon.textContent = '👸🐷💖';
+      modalTitle.textContent = `第 ${level} 關：成功救出公主！`;
+      modalDesc.textContent = '紅色坦克小豬已被擊敗，被困嘅公主小豬重獲自由啦！';
       modalPrimaryBtn.textContent = '下一關';
       modalPrimaryBtn.onclick = () => startLevel(level + 1);
     } else {
       modalIcon.textContent = '🐷💥';
       modalTitle.textContent = '藍豬堡壘淪陷';
-      modalDesc.textContent = '上下調高低、左右調遠近，再幫小豬報仇一次！';
+      modalDesc.textContent = '仲未救到公主！調好拋物線再次挑戰紅色坦克小豬！';
       modalPrimaryBtn.textContent = '再試一次';
       modalPrimaryBtn.onclick = () => startLevel(level);
     }
@@ -523,13 +735,14 @@
     aimAngle = Math.max(minAngle, Math.min(maxAngle, dragStartAngle + dy * 0.0042));
 
     const minPower = 340;
-    const maxPower = 880;
+    const maxPower = 960;
     // Sliding RIGHT (dx > 0) increases power (farther)
-    aimPower = Math.max(minPower, Math.min(maxPower, dragStartPower + dx * 1.45));
+    aimPower = Math.max(minPower, Math.min(maxPower, dragStartPower + dx * 1.55));
   }
 
   function onPointerDown(e) {
     if (gameState !== 'playing') return;
+    if (turnBasedMode && (turn !== 'player' || turnPhase !== 'aiming')) return;
     window.soundFX.init();
     isDragging = true;
     const pos = getCanvasPos(e.clientX, e.clientY);
@@ -548,7 +761,7 @@
   function onPointerUp() {
     if (!isDragging) return;
     isDragging = false;
-    if (!autoFire) {
+    if (!autoFire || turnBasedMode) {
       firePlayerRocket();
     }
   }
@@ -563,9 +776,21 @@
 
   // HUD buttons
   autofireBtn.addEventListener('click', () => {
-    autoFire = !autoFire;
-    autofireBtn.textContent = autoFire ? '連射: 開' : '連射: 關';
-    autofireBtn.classList.toggle('active', autoFire);
+    turnBasedMode = !turnBasedMode;
+    autoFire = !turnBasedMode;
+    autofireBtn.textContent = turnBasedMode ? '🎬 回合追蹤' : '⚡ 連射對轟';
+    autofireBtn.classList.toggle('active', !turnBasedMode);
+
+    if (turnBasedMode) {
+      turn = 'player';
+      turnPhase = projectiles.length > 0 ? 'flying' : 'aiming';
+      setTurnHint('🔵 藍豬回合：上下調高低、左右調遠近，放手發射！');
+    } else {
+      camera.targetX = W / 2;
+      camera.targetY = H / 2;
+      camera.targetZoom = 1;
+      setTurnHint('⚡ 連射模式：按住畫面即可自動連射！');
+    }
   });
 
   muteBtn.addEventListener('click', () => {
@@ -599,6 +824,83 @@
     startLevel(level);
   });
 
+  // On-screen D-Pad & Fire Button + Keyboard Arrow Keys
+  const bindDpadBtn = (id, dir) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const startHold = (e) => {
+      e.preventDefault();
+      window.soundFX.init();
+      dpadState[dir] = true;
+      el.classList.add('pressed');
+    };
+    const endHold = () => {
+      dpadState[dir] = false;
+      el.classList.remove('pressed');
+    };
+    el.addEventListener('pointerdown', startHold);
+    el.addEventListener('pointerup', endHold);
+    el.addEventListener('pointercancel', endHold);
+    el.addEventListener('pointerleave', endHold);
+  };
+  bindDpadBtn('btn-up', 'up');
+  bindDpadBtn('btn-down', 'down');
+  bindDpadBtn('btn-left', 'left');
+  bindDpadBtn('btn-right', 'right');
+
+  const fireBtn = document.getElementById('fire-btn');
+  if (fireBtn) {
+    fireBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      window.soundFX.init();
+      firePlayerRocket();
+    });
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp') { e.preventDefault(); dpadState.up = true; }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); dpadState.down = true; }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); dpadState.left = true; }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); dpadState.right = true; }
+    else if (e.key === ' ' || e.key === 'Enter') {
+      if (gameState === 'playing') {
+        e.preventDefault();
+        window.soundFX.init();
+        firePlayerRocket();
+      }
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'ArrowUp') dpadState.up = false;
+    else if (e.key === 'ArrowDown') dpadState.down = false;
+    else if (e.key === 'ArrowLeft') dpadState.left = false;
+    else if (e.key === 'ArrowRight') dpadState.right = false;
+  });
+
+  if (avatarBtn && avatarModal) {
+    avatarBtn.addEventListener('click', () => {
+      avatarModal.classList.remove('hidden');
+    });
+    avatarCloseBtn.addEventListener('click', () => {
+      avatarModal.classList.add('hidden');
+    });
+    avatarResetBtn.addEventListener('click', () => {
+      customAvatars.player = null;
+      customAvatars.enemy = null;
+      try {
+        localStorage.removeItem('angryPig_playerAvatar');
+        localStorage.removeItem('angryPig_enemyAvatar');
+      } catch (_) {}
+      avatarModal.classList.add('hidden');
+    });
+    playerAvatarInput.addEventListener('change', (e) => {
+      handleAvatarFile(e.target.files[0], 'angryPig_playerAvatar', 'player');
+    });
+    enemyAvatarInput.addEventListener('change', (e) => {
+      handleAvatarFile(e.target.files[0], 'angryPig_enemyAvatar', 'enemy');
+    });
+  }
+
   // Update loop
   function update(dt) {
     elapsed += dt;
@@ -607,6 +909,46 @@
     for (const c of clouds) {
       c.x += c.speed * dt;
       if (c.x > W + 80) c.x = -80;
+    }
+
+    // Thunder & lightning in the night sky
+    if (lightningFlash > 0) {
+      lightningFlash = Math.max(0, lightningFlash - dt * 2.8);
+    }
+    for (let i = lightningBolts.length - 1; i >= 0; i--) {
+      lightningBolts[i].life -= dt;
+      if (lightningBolts[i].life <= 0) lightningBolts.splice(i, 1);
+    }
+    lightningTimer -= dt;
+    if (lightningTimer <= 0) {
+      lightningTimer = 4.2 + Math.random() * 5.0;
+      lightningFlash = 0.42;
+
+      // Build jagged lightning bolt path
+      const startX = W * (0.12 + Math.random() * 0.76);
+      const segments = [];
+      let lx = startX;
+      let ly = 0;
+      const endY = H * (0.45 + Math.random() * 0.25);
+      while (ly < endY) {
+        const ny = ly + 22 + Math.random() * 24;
+        const nx = lx + (Math.random() - 0.5) * 38;
+        segments.push({ x1: lx, y1: ly, x2: nx, y2: ny });
+        // Occasional fork branch
+        if (Math.random() < 0.35) {
+          segments.push({
+            x1: nx,
+            y1: ny,
+            x2: nx + (Math.random() - 0.5) * 46,
+            y2: ny + 18 + Math.random() * 22,
+            branch: true
+          });
+        }
+        lx = nx;
+        ly = ny;
+      }
+      lightningBolts.push({ segments, life: 0.34, maxLife: 0.34 });
+      window.soundFX.playThunder();
     }
 
     // Screen shake decay
@@ -621,6 +963,8 @@
     if (enemyCastle.recoil > 0) enemyCastle.recoil = Math.max(0, enemyCastle.recoil - dt * 30);
     if (playerCastle.scaredTimer > 0) playerCastle.scaredTimer = Math.max(0, playerCastle.scaredTimer - dt);
     if (enemyCastle.scaredTimer > 0) enemyCastle.scaredTimer = Math.max(0, enemyCastle.scaredTimer - dt);
+    if (playerCastle.laughTimer > 0) playerCastle.laughTimer = Math.max(0, playerCastle.laughTimer - dt);
+    if (enemyCastle.laughTimer > 0) enemyCastle.laughTimer = Math.max(0, enemyCastle.laughTimer - dt);
 
     // Brick hit flash decay
     for (const b of playerCastle.bricks) {
@@ -630,8 +974,18 @@
       if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt * 6);
     }
 
-    // Auto-fire when holding screen
-    if (gameState === 'playing' && autoFire && isDragging) {
+    // D-Pad / Keyboard continuous aim adjustment
+    if (gameState === 'playing' && (!turnBasedMode || (turn === 'player' && turnPhase === 'aiming'))) {
+      const minAngle = -Math.PI * 0.44;
+      const maxAngle = -Math.PI * 0.07;
+      if (dpadState.up) aimAngle = Math.max(minAngle, aimAngle - 0.85 * dt);
+      if (dpadState.down) aimAngle = Math.min(maxAngle, aimAngle + 0.85 * dt);
+      if (dpadState.left) aimPower = Math.max(340, aimPower - 320 * dt);
+      if (dpadState.right) aimPower = Math.min(960, aimPower + 320 * dt);
+    }
+
+    // Auto-fire when holding screen (arcade mode only)
+    if (gameState === 'playing' && !turnBasedMode && autoFire && isDragging) {
       autoFireTimer -= dt;
       if (autoFireTimer <= 0) {
         firePlayerRocket();
@@ -639,12 +993,21 @@
       }
     }
 
-    // Enemy AI firing
+    // Enemy AI firing (arcade vs turn-based cinematic)
     if (gameState === 'playing') {
-      enemyFireTimer -= dt;
-      if (enemyFireTimer <= 0) {
-        fireEnemyRocket();
-        enemyFireTimer = Math.max(1.5, 3.2 - level * 0.14) + Math.random() * 0.8;
+      if (turnBasedMode) {
+        if (turn === 'enemy' && turnPhase === 'aiming') {
+          enemyThinkTimer -= dt;
+          if (enemyThinkTimer <= 0) {
+            fireEnemyRocket();
+          }
+        }
+      } else {
+        enemyFireTimer -= dt;
+        if (enemyFireTimer <= 0) {
+          fireEnemyRocket();
+          enemyFireTimer = Math.max(1.5, 3.2 - level * 0.14) + Math.random() * 0.8;
+        }
       }
     }
 
@@ -654,43 +1017,70 @@
       if (g.flash > 0) g.flash = Math.max(0, g.flash - dt * 4);
     }
 
-    // Projectiles update
+    // Projectiles update (gentler cinematic pace in turn-based mode so you can watch the angry pig fly!)
+    const projDt = (turnBasedMode && turnPhase === 'flying') ? dt * 0.72 : dt;
     for (let i = projectiles.length - 1; i >= 0; i--) {
       const p = projectiles[i];
-      p.vy += GRAVITY * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      if (!p) continue;
+      p.vy += GRAVITY * projDt;
+      p.x += p.vx * projDt;
+      p.y += p.vy * projDt;
 
-      // Smoke trail
+      // Smoke trail (throttled when many projectiles are flying)
       p.smokeTimer -= dt;
       if (p.smokeTimer <= 0) {
-        p.smokeTimer = projectiles.length > 80 ? 0.08 : 0.035;
-        particles.push({
-          x: p.x,
-          y: p.y,
-          vx: (Math.random() - 0.5) * 18,
-          vy: (Math.random() - 0.5) * 18 - 10,
-          life: 0.28,
-          maxLife: 0.28,
-          color: p.fromPlayer ? 'rgba(226,232,240,0.65)' : 'rgba(254,202,202,0.65)',
-          size: p.radius * 0.75,
-          gravity: -20
-        });
+        p.smokeTimer = projectiles.length > 25 ? 0.12 : 0.04;
+        if (particles.length < 180) {
+          particles.push({
+            x: p.x,
+            y: p.y,
+            vx: (Math.random() - 0.5) * 18,
+            vy: (Math.random() - 0.5) * 18 - 10,
+            life: 0.25,
+            maxLife: 0.25,
+            color: p.fromPlayer ? 'rgba(226,232,240,0.6)' : 'rgba(254,202,202,0.6)',
+            size: p.radius * 0.7,
+            gravity: -20
+          });
+        }
       }
 
-      // Check multiplier gates (for player projectiles)
-      if (p.fromPlayer) {
-        for (const g of gates) {
-          if (
-            !p.passedGates.has(g.id) &&
-            p.x >= g.x - g.w / 2 - p.radius &&
-            p.x <= g.x + g.w / 2 + p.radius &&
-            p.y >= g.y - g.h / 2 &&
-            p.y <= g.y + g.h / 2
-          ) {
-            p.passedGates.add(g.id);
-            splitProjectile(p, g);
-          }
+      // Check high-altitude lightning anti-air ceiling!
+      const dangerY = getLightningCeilingY();
+      if (p.y < dangerY) {
+        lightningFlash = 0.55;
+        const segments = [];
+        let lx = p.x + (Math.random() - 0.5) * 20;
+        let ly = 0;
+        while (ly < p.y) {
+          const ny = Math.min(p.y, ly + 18 + Math.random() * 16);
+          const nx = ny >= p.y ? p.x : p.x + (Math.random() - 0.5) * 22;
+          segments.push({ x1: lx, y1: ly, x2: nx, y2: ny });
+          lx = nx;
+          ly = ny;
+        }
+        lightningBolts.push({ segments, life: 0.36, maxLife: 0.36 });
+        window.soundFX.playThunder();
+        window.soundFX.playExplosion(false);
+        spawnParticles(p.x, p.y, '#38bdf8', 12, 160, 4);
+        spawnParticles(p.x, p.y, '#fde047', 6, 120, 3);
+        spawnFloatingText(p.x, p.y + 18, '⚡ 遭雷劈落!', '#38bdf8');
+        triggerShake(3.2, 0.1);
+        projectiles.splice(i, 1);
+        continue;
+      }
+
+      // Check multiplier gates (fair duel: BOTH player and enemy bullets split!)
+      for (const g of gates) {
+        if (
+          !p.passedGates.has(g.id) &&
+          p.x >= g.x - g.w / 2 - p.radius &&
+          p.x <= g.x + g.w / 2 + p.radius &&
+          p.y >= g.y - g.h / 2 &&
+          p.y <= g.y + g.h / 2
+        ) {
+          p.passedGates.add(g.id);
+          splitProjectile(p, g);
         }
       }
 
@@ -704,6 +1094,10 @@
 
       // Check castle collision
       if (checkCastleCollision(p, targetCastle)) {
+        if (gameState !== 'playing') {
+          // checkWinLose() cleared projectiles & entered rescuing/lost state — exit loop safely!
+          break;
+        }
         projectiles.splice(i, 1);
         continue;
       }
@@ -716,7 +1110,13 @@
 
       const groundY = getTerrainY(p.x);
       if (p.y + p.radius >= groundY) {
-        spawnParticles(p.x, groundY, '#84cc16', 5, 80, 3);
+        // Carve through the mountain (costs this bullet, opens a tunnel for others!)
+        carveTerrain(p.x, 26, 30);
+        spawnParticles(p.x, groundY, '#78350f', 7, 110, 3.8);
+        spawnParticles(p.x, groundY, '#fb923c', 5, 95, 3.2);
+        spawnParticles(p.x, groundY, '#84cc16', 4, 80, 2.8);
+        window.soundFX.playExplosion(false);
+        triggerShake(2.2, 0.08);
         projectiles.splice(i, 1);
         continue;
       }
@@ -770,28 +1170,253 @@
       ft.y -= 42 * dt;
       if (ft.life <= 0) floatingTexts.splice(i, 1);
     }
+
+    // Rescue sequence: drive Blue Tank over, then Blue Piggy walks over to rescue the Princess!
+    if (gameState === 'rescuing') {
+      const tankStopX = enemyCastle.x - 42;
+      const princessDoorX = enemyCastle.x + enemyCastle.width / 2 + 6;
+      if (rescuePhase === 'driving') {
+        playerCastle.x = Math.min(tankStopX, playerCastle.x + 245 * dt);
+        playerCastle.y = getTerrainY(playerCastle.x);
+        playerCastle.angle = getTerrainSlopeAngle(playerCastle.x) * 0.65;
+
+        if (Math.random() < 0.45) {
+          spawnParticles(playerCastle.x - 20, playerCastle.y - 4, '#a3e635', 2, 70, 3);
+        }
+
+        if (playerCastle.x >= tankStopX) {
+          rescuePhase = 'walking';
+          heroPigActive = true;
+          heroPigX = playerCastle.x + 12;
+          heroPigY = getTerrainY(heroPigX) - 18;
+          setTurnHint('🐷 藍豬落車行過去救公主！');
+        }
+      } else if (rescuePhase === 'walking') {
+        heroPigX = Math.min(princessDoorX, heroPigX + 115 * dt);
+        heroPigY = getTerrainY(heroPigX) - 18 - Math.abs(Math.sin(elapsed * 14)) * 7;
+
+        if (heroPigX >= princessDoorX) {
+          rescuePhase = 'freed';
+          rescueTimer = 1.55;
+          princessRescued = true;
+          window.soundFX.playVictory();
+          const cageWorld = castleLocalToWorld(enemyCastle, enemyCastle.width / 2 + 26, -34);
+          spawnParticles(cageWorld.x, cageWorld.y, '#facc15', 18, 170, 4.5);
+          spawnParticles(cageWorld.x, cageWorld.y, '#f472b6', 14, 150, 4);
+          spawnFloatingText(cageWorld.x - 15, cageWorld.y - 35, '救出公主啦！💖', '#fde047');
+          setTurnHint('👸 成功救出公主小豬！💖');
+        }
+      } else if (rescuePhase === 'freed') {
+        heroPigY = getTerrainY(heroPigX) - 18 - Math.abs(Math.sin(elapsed * 10)) * 5;
+        rescueTimer -= dt;
+        if (rescueTimer <= 0) {
+          gameState = 'won';
+          showModal(true);
+        }
+      }
+    }
+
+    // Turn-based cinematic camera & turn transitions
+    updateCameraAndTurn(dt);
+  }
+
+  function updateCameraAndTurn(dt) {
+    if (!turnBasedMode) {
+      camera.targetX = W / 2;
+      camera.targetY = H / 2;
+      camera.targetZoom = 1;
+    } else if (gameState === 'playing') {
+      const targetCastle = turn === 'player' ? enemyCastle : playerCastle;
+
+      if (turnPhase === 'aiming') {
+        camera.targetX = W / 2;
+        camera.targetY = H / 2;
+        camera.targetZoom = 1;
+      } else if (turnPhase === 'flying') {
+        if (projectiles.length > 0) {
+          // Compute average position and closest distance to target castle
+          let sumX = 0;
+          let sumY = 0;
+          let minDist = Infinity;
+          for (const p of projectiles) {
+            sumX += p.x;
+            sumY += p.y;
+            const d = Math.hypot(p.x - targetCastle.x, p.y - (targetCastle.y - 55));
+            if (d < minDist) minDist = d;
+          }
+          const avgX = sumX / projectiles.length;
+          const avgY = sumY / projectiles.length;
+
+          if (minDist < 185 || volleyHitCastle) {
+            // Dramatic close-up on defending pigs' shocked faces!
+            targetCastle.scaredTimer = Math.max(targetCastle.scaredTimer, 0.9);
+            camera.targetX = targetCastle.x;
+            camera.targetY = targetCastle.y - 65;
+            camera.targetZoom = 2.0;
+            setTurnHint(
+              turn === 'player'
+                ? '😱 紅豬嚇到面青！'
+                : '😱 藍豬嚇到面青！'
+            );
+          } else if (volleySplit) {
+            // Frame the swarm of multiplied angry pigs rushing toward the castle
+            camera.targetX = avgX * 0.65 + targetCastle.x * 0.35;
+            camera.targetY = Math.min(H - 140, Math.max(130, avgY));
+            camera.targetZoom = 1.32;
+          } else {
+            // Follow the single furious pig closely so its angry face is clearly visible
+            const lead = projectiles[0];
+            camera.targetX = lead.x;
+            camera.targetY = Math.min(H - 150, Math.max(120, lead.y));
+            camera.targetZoom = 1.68;
+          }
+        } else {
+          // All projectiles from this shot have landed
+          turnPhase = 'reaction';
+          if (volleyHitCastle) {
+            reactionTimer = 1.15;
+            targetCastle.scaredTimer = Math.max(targetCastle.scaredTimer, 1.15);
+            camera.targetX = targetCastle.x;
+            camera.targetY = targetCastle.y - 65;
+            camera.targetZoom = 2.05;
+          } else {
+            // Missed completely! Defending pigs mock and laugh loudly!
+            reactionTimer = 1.55;
+            targetCastle.scaredTimer = 0;
+            targetCastle.laughTimer = 1.65;
+            window.soundFX.playLaugh();
+            spawnFloatingText(targetCastle.x, targetCastle.y - 115, '哈哈哈！射唔中🤣', '#fde047');
+            camera.targetX = targetCastle.x;
+            camera.targetY = targetCastle.y - 65;
+            camera.targetZoom = 2.05;
+            setTurnHint(
+              turn === 'player'
+                ? '🤣 紅豬：哈哈哈！射唔中！'
+                : '🤣 藍豬：哈哈哈！射唔中！'
+            );
+          }
+        }
+      } else if (turnPhase === 'reaction') {
+        reactionTimer -= dt;
+        if (reactionTimer <= 0) {
+          // Switch turn and smoothly zoom back out to full battlefield
+          turn = turn === 'player' ? 'enemy' : 'player';
+          turnPhase = 'aiming';
+          volleySplit = false;
+          volleyHitCastle = false;
+          if (turn === 'enemy') {
+            enemyThinkTimer = 0.85;
+            setTurnHint('🔴 紅豬反擊回合！準備開炮...');
+          } else {
+            setTurnHint('🔵 藍豬回合：上下調高低、左右調遠近，放手發射！');
+          }
+        }
+      }
+    } else if (gameState === 'rescuing') {
+      if (rescuePhase === 'driving') {
+        camera.targetX = playerCastle.x + 35;
+        camera.targetY = Math.min(H - 130, playerCastle.y - 50);
+        camera.targetZoom = 1.5;
+      } else if (rescuePhase === 'walking') {
+        camera.targetX = heroPigX + 20;
+        camera.targetY = Math.min(H - 120, heroPigY - 25);
+        camera.targetZoom = 1.85;
+      } else {
+        camera.targetX = enemyCastle.x + 24;
+        camera.targetY = Math.min(H - 120, enemyCastle.y - 50);
+        camera.targetZoom = 1.95;
+      }
+    } else {
+      // Game won or lost: zoom out to show outcome
+      camera.targetX = W / 2;
+      camera.targetY = H / 2;
+      camera.targetZoom = 1;
+    }
+
+    // Clamp target center so zoomed viewport stays cleanly framed
+    const halfViewW = W / (2 * camera.targetZoom);
+    const halfViewH = H / (2 * camera.targetZoom);
+    if (halfViewW < W / 2) {
+      camera.targetX = Math.max(halfViewW, Math.min(W - halfViewW, camera.targetX));
+    } else {
+      camera.targetX = W / 2;
+    }
+    if (halfViewH < H / 2) {
+      camera.targetY = Math.max(halfViewH, Math.min(H - halfViewH, camera.targetY));
+    } else {
+      camera.targetY = H / 2;
+    }
+
+    // Gentle, natural camera easing
+    const speed = (turnPhase === 'reaction' || volleyHitCastle) ? 4.2 : 3.4;
+    const lerp = 1 - Math.exp(-speed * dt);
+    camera.x += (camera.targetX - camera.x) * lerp;
+    camera.y += (camera.targetY - camera.y) * lerp;
+    camera.zoom += (camera.targetZoom - camera.zoom) * lerp;
   }
 
   // Drawing helpers
   function drawBackground() {
     const sky = ctx.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, '#0ea5e9');
-    sky.addColorStop(0.55, '#7dd3fc');
-    sky.addColorStop(1, '#bae6fd');
+    sky.addColorStop(0, '#000000');
+    sky.addColorStop(0.6, '#090d16');
+    sky.addColorStop(1, '#111827');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, W, H);
 
-    // Sun glow
-    const sunGrad = ctx.createRadialGradient(W * 0.78, 130, 10, W * 0.78, 130, 110);
-    sunGrad.addColorStop(0, 'rgba(254, 240, 138, 0.9)');
-    sunGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
-    ctx.fillStyle = sunGrad;
+    // Subtle twinkling night stars
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    for (let i = 0; i < 36; i++) {
+      const sx = ((i * 197 + 53) % 1000) / 1000 * W;
+      const sy = ((i * 313 + 29) % 1000) / 1000 * (H * 0.65);
+      const twinkle = 0.35 + 0.65 * Math.abs(Math.sin(elapsed * 2 + i));
+      ctx.globalAlpha = twinkle;
+      ctx.beginPath();
+      ctx.arc(sx, sy, (i % 3 === 0) ? 1.8 : 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Moon glow
+    const moonGrad = ctx.createRadialGradient(W * 0.78, 120, 12, W * 0.78, 120, 95);
+    moonGrad.addColorStop(0, 'rgba(248, 250, 252, 0.95)');
+    moonGrad.addColorStop(0.28, 'rgba(226, 232, 240, 0.45)');
+    moonGrad.addColorStop(1, 'rgba(226, 232, 240, 0)');
+    ctx.fillStyle = moonGrad;
     ctx.beginPath();
-    ctx.arc(W * 0.78, 130, 110, 0, Math.PI * 2);
+    ctx.arc(W * 0.78, 120, 95, 0, Math.PI * 2);
     ctx.fill();
 
-    // Clouds
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(W * 0.78, 120, 26, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lightning sky flash & jagged bolts
+    if (lightningFlash > 0.01) {
+      ctx.fillStyle = `rgba(186, 230, 253, ${lightningFlash * 0.35})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    for (const bolt of lightningBolts) {
+      const alpha = Math.max(0, bolt.life / bolt.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 16;
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineCap = 'round';
+      for (const s of bolt.segments) {
+        ctx.lineWidth = s.branch ? 1.5 : 3;
+        ctx.beginPath();
+        ctx.moveTo(s.x1, s.y1);
+        ctx.lineTo(s.x2, s.y2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Night clouds
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
     for (const c of clouds) {
       ctx.save();
       ctx.translate(c.x, c.y);
@@ -804,8 +1429,8 @@
       ctx.restore();
     }
 
-    // Distant silhouette hills
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    // Distant dark silhouette hills (seen through the grand castle windows)
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
     ctx.beginPath();
     ctx.moveTo(0, H);
     for (let x = 0; x <= W; x += 20) {
@@ -815,22 +1440,100 @@
     ctx.lineTo(W, H);
     ctx.closePath();
     ctx.fill();
+
+    // Grand Royal Castle Interior (we are fighting inside the Princess's Castle!)
+    drawCastleInterior();
+  }
+
+  function drawCastleInterior() {
+    // Semi-transparent warm stone palace walls framing the sides & arched windows
+    ctx.save();
+
+    // Stone wall pillars & upper castle archways
+    const pillarPositions = [0.04, 0.27, 0.73, 0.96];
+    for (const ratio of pillarPositions) {
+      const px = W * ratio;
+      const pw = Math.max(24, W * 0.032);
+
+      // Stone pillar body
+      const pGrad = ctx.createLinearGradient(px - pw / 2, 0, px + pw / 2, 0);
+      pGrad.addColorStop(0, '#334155');
+      pGrad.addColorStop(0.5, '#64748b');
+      pGrad.addColorStop(1, '#334155');
+      ctx.fillStyle = pGrad;
+      ctx.fillRect(px - pw / 2, 0, pw, H);
+
+      // Subtle brick horizontal lines on pillar
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+      ctx.lineWidth = 1.2;
+      for (let y = 36; y < H; y += 34) {
+        ctx.beginPath();
+        ctx.moveTo(px - pw / 2, y);
+        ctx.lineTo(px + pw / 2, y);
+        ctx.stroke();
+      }
+
+      // Glowing wall torch on inner pillars
+      if (ratio === 0.27 || ratio === 0.73) {
+        const ty = H * 0.36;
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(px - 3, ty, 6, 16);
+        const flicker = 1 + Math.sin(elapsed * 14 + px) * 0.15;
+        const torchGrad = ctx.createRadialGradient(px, ty - 4, 2, px, ty - 4, 26 * flicker);
+        torchGrad.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+        torchGrad.addColorStop(0.4, 'rgba(251, 146, 60, 0.55)');
+        torchGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+        ctx.fillStyle = torchGrad;
+        ctx.beginPath();
+        ctx.arc(px, ty - 4, 26 * flicker, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Royal castle ceiling battlement & hanging Princess banners
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.55)';
+    ctx.fillRect(0, 0, W, 38);
+
+    const bannerPositions = [0.155, 0.845];
+    for (const br of bannerPositions) {
+      const bx = W * br;
+      ctx.fillStyle = '#db2777';
+      ctx.beginPath();
+      ctx.moveTo(bx - 16, 36);
+      ctx.lineTo(bx + 16, 36);
+      ctx.lineTo(bx + 16, 98);
+      ctx.lineTo(bx, 114);
+      ctx.lineTo(bx - 16, 98);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Gold crown emblem on banner
+      ctx.fillStyle = '#fde047';
+      ctx.font = '14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('👑', bx, 74);
+    }
+
+    ctx.restore();
   }
 
   function drawTerrain() {
-    // Earth body
-    const earthGrad = ctx.createLinearGradient(0, H - 250, 0, H);
+    // Earth body (extended horizontally & downward so camera zoom never shows gaps)
+    const earthGrad = ctx.createLinearGradient(0, H - 250, 0, H + 200);
     earthGrad.addColorStop(0, '#78350f');
     earthGrad.addColorStop(0.5, '#451a03');
     earthGrad.addColorStop(1, '#271204');
 
     ctx.fillStyle = earthGrad;
     ctx.beginPath();
-    ctx.moveTo(0, H);
-    for (let x = 0; x <= W; x += 6) {
+    ctx.moveTo(-400, H + 300);
+    for (let x = -400; x <= W + 400; x += 8) {
       ctx.lineTo(x, getTerrainY(x));
     }
-    ctx.lineTo(W, H);
+    ctx.lineTo(W + 400, H + 300);
     ctx.closePath();
     ctx.fill();
 
@@ -839,9 +1542,9 @@
     ctx.lineWidth = 14;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    for (let x = 0; x <= W; x += 6) {
+    for (let x = -400; x <= W + 400; x += 8) {
       const y = getTerrainY(x) + 4;
-      if (x === 0) ctx.moveTo(x, y);
+      if (x === -400) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
     ctx.stroke();
@@ -849,9 +1552,9 @@
     ctx.strokeStyle = '#16a34a';
     ctx.lineWidth = 6;
     ctx.beginPath();
-    for (let x = 0; x <= W; x += 6) {
+    for (let x = -400; x <= W + 400; x += 8) {
       const y = getTerrainY(x) + 11;
-      if (x === 0) ctx.moveTo(x, y);
+      if (x === -400) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
     ctx.stroke();
@@ -862,9 +1565,18 @@
     ctx.translate(castle.x, castle.y);
     ctx.rotate(castle.angle);
 
+    // Tank tread belt for both Blue Tank & Red Tank
+    const span = castle.width - 20;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.roundRect(-span / 2 - 14, -17, span + 28, 22, 11);
+    ctx.fill();
+    ctx.strokeStyle = castle.isPlayer ? '#38bdf8' : '#64748b';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
     // Wheels
     const wheelCount = 3;
-    const span = castle.width - 20;
     for (let i = 0; i < wheelCount; i++) {
       const wx = -span / 2 + (span / (wheelCount - 1)) * i;
       const wy = -6;
@@ -881,12 +1593,18 @@
       ctx.fill();
     }
 
-    // Wooden/metal chassis platform
+    // Sloped armored tank hull chassis
     ctx.fillStyle = castle.isPlayer ? '#1d4ed8' : '#991b1b';
-    ctx.fillRect(-castle.width / 2, -19, castle.width, 9);
+    ctx.beginPath();
+    ctx.moveTo(-castle.width / 2 - 6, -18);
+    ctx.lineTo(castle.width / 2 + 6, -18);
+    ctx.lineTo(castle.width / 2 + (castle.isPlayer ? 12 : 2), -26);
+    ctx.lineTo(-castle.width / 2 - (castle.isPlayer ? 2 : 12), -26);
+    ctx.closePath();
+    ctx.fill();
     ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(-castle.width / 2, -19, castle.width, 9);
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
 
     // Bricks
     for (const b of castle.bricks) {
@@ -945,39 +1663,67 @@
       : Math.PI + 0.45 - castle.angle;
     ctx.rotate(localAim);
 
-    // Barrel
+    // Heavy tank gun barrel
     const recoilX = -castle.recoil;
+    const barrelLen = castle.isPlayer ? 32 : 26;
     ctx.fillStyle = '#334155';
-    ctx.fillRect(recoilX, -5.5, 24, 11);
+    ctx.fillRect(recoilX, -6, barrelLen, 12);
     ctx.strokeStyle = '#0f172a';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(recoilX, -5.5, 24, 11);
+    ctx.strokeRect(recoilX, -6, barrelLen, 12);
 
-    // Muzzle ring
+    // Muzzle brake
     ctx.fillStyle = castle.isPlayer ? '#38bdf8' : '#f87171';
-    ctx.fillRect(recoilX + 20, -6.5, 5, 13);
+    ctx.fillRect(recoilX + barrelLen - 5, -7.5, 7, 15);
+    ctx.strokeRect(recoilX + barrelLen - 5, -7.5, 7, 15);
     ctx.restore();
 
-    // Cannon base
-    ctx.fillStyle = '#1e293b';
+    // Armored tank turret dome
+    ctx.fillStyle = castle.isPlayer ? '#1e40af' : '#7f1d1d';
     ctx.beginPath();
-    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 11, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
 
     // Guardian Pigs defending their castle!
     const isScared = castle.scaredTimer > 0;
+    const isLaughing = !isScared && castle.laughTimer > 0;
     const facing = castle.isPlayer ? 1 : -1;
     const bandColor = castle.isPlayer ? '#2563eb' : '#dc2626';
+    const avatarImg = castle.isPlayer ? customAvatars.player : customAvatars.enemy;
 
-    // 1. Commander Pig perched behind the cannon
-    const pigX = castle.isPlayer ? -10 : 10;
-    const pigY = castle.cannonOffset.y - 14 - castle.recoil * 0.45;
-    drawAngryPig(ctx, pigX, pigY, 17, {
-      facing,
-      bandColor,
-      showBand: true,
-      scared: isScared
-    });
+    // Draw remaining crew pigs on the tank deck (total visible pigs = castle.pigsLeft out of 10!)
+    const crewCount = Math.max(0, castle.pigsLeft - 1);
+    for (let c = 0; c < crewCount; c++) {
+      const row = Math.floor(c / 5);
+      const col = c % 5;
+      const cxOff = (col - 2) * 14;
+      const cyOff = -30 - row * 13;
+      drawAngryPig(ctx, cxOff, cyOff, 8.2, {
+        facing,
+        bandColor,
+        showBand: true,
+        scared: isScared,
+        laughing: isLaughing,
+        avatarImg
+      });
+    }
+
+    // 1. Commander Pig perched behind the cannon (hops off when walking to rescue Princess!)
+    if (!(castle.isPlayer && heroPigActive) && castle.pigsLeft > 0) {
+      const pigX = castle.isPlayer ? -10 : 10;
+      const pigY = castle.cannonOffset.y - 14 - castle.recoil * 0.45;
+      drawAngryPig(ctx, pigX, pigY, 17, {
+        facing,
+        bandColor,
+        showBand: true,
+        scared: isScared,
+        laughing: isLaughing,
+        avatarImg
+      });
+    }
 
     // 2. Little Guard Pigs with shields defending the front & back of the castle
     const drawGuardShield = (sx, sy) => {
@@ -999,7 +1745,9 @@
       facing,
       bandColor,
       showBand: true,
-      scared: isScared
+      scared: isScared,
+      laughing: isLaughing,
+      avatarImg
     });
     drawGuardShield(guard1X + facing * 10, guard1Y + 2);
 
@@ -1009,24 +1757,202 @@
       facing,
       bandColor,
       showBand: true,
-      scared: isScared
+      scared: isScared,
+      laughing: isLaughing,
+      avatarImg
     });
+
+    // 3. Trapped Princess Pig in a cage on the Red Tank Pig!
+    if (!castle.isPlayer) {
+      drawTrappedPrincess(ctx, castle.width / 2 + 26, -34, princessRescued);
+    }
 
     ctx.restore();
   }
 
-  // Draw a cute yet fierce (or panicked/scared!) Angry Pig character
+  // Draw the Princess's Royal Tower Castle with the Princess Pig inside (or rescued!)
+  function drawTrappedPrincess(c, x, y, rescued) {
+    c.save();
+    c.translate(x, y + 14);
+
+    // Royal Princess Castle Tower behind/around her
+    c.fillStyle = '#fbcfe8';
+    c.strokeStyle = '#9d174d';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.roundRect(-26, -42, 52, 66, 4);
+    c.fill();
+    c.stroke();
+
+    // Stone brick accents on tower
+    c.fillStyle = 'rgba(244, 114, 182, 0.35)';
+    c.fillRect(-24, -12, 18, 8);
+    c.fillRect(4, 2, 18, 8);
+
+    // Pointed Royal Pink Roof + Gold Flag
+    c.fillStyle = '#db2777';
+    c.beginPath();
+    c.moveTo(-31, -42);
+    c.lineTo(0, -76);
+    c.lineTo(31, -42);
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    // Flagpole & golden pennant
+    c.strokeStyle = '#facc15';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(0, -76);
+    c.lineTo(0, -92);
+    c.stroke();
+    c.fillStyle = '#fde047';
+    c.beginPath();
+    c.moveTo(0, -92);
+    c.lineTo(15, -86);
+    c.lineTo(0, -80);
+    c.closePath();
+    c.fill();
+
+    // Arched balcony window where Princess stands
+    c.fillStyle = '#4c0519';
+    c.beginPath();
+    c.arc(0, -20, 15, Math.PI, 0);
+    c.lineTo(15, 6);
+    c.lineTo(-15, 6);
+    c.closePath();
+    c.fill();
+
+    const bounce = rescued ? -Math.abs(Math.sin(elapsed * 10)) * 7 : Math.sin(elapsed * 3) * 1.5;
+
+    // Princess Pig body (cute, wearing golden crown)
+    c.save();
+    c.translate(0, -10 + bounce);
+
+    // Cute ears
+    c.fillStyle = '#fbcfe8';
+    c.strokeStyle = '#9d174d';
+    c.lineWidth = 1.4;
+    c.beginPath();
+    c.arc(-8.5, -9.5, 4.2, 0, Math.PI * 2);
+    c.arc(8.5, -9.5, 4.2, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+
+    // Head
+    c.fillStyle = '#fce7f3';
+    c.beginPath();
+    c.arc(0, 0, 12, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+
+    // Golden Crown
+    c.fillStyle = '#facc15';
+    c.strokeStyle = '#a16207';
+    c.lineWidth = 1.2;
+    c.beginPath();
+    c.moveTo(-7, -10);
+    c.lineTo(-9, -19);
+    c.lineTo(-3, -14);
+    c.lineTo(0, -21);
+    c.lineTo(3, -14);
+    c.lineTo(9, -19);
+    c.lineTo(7, -10);
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    // Sparkling eyes (happy when rescued, worried/pleading when trapped)
+    c.fillStyle = '#0f172a';
+    if (rescued) {
+      c.strokeStyle = '#831843';
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.arc(-4.2, -2, 2.4, Math.PI, 0);
+      c.moveTo(2, -2);
+      c.arc(4.2, -2, 2.4, Math.PI, 0);
+      c.stroke();
+    } else {
+      c.beginPath();
+      c.arc(-4.2, -2, 2.2, 0, Math.PI * 2);
+      c.arc(4.2, -2, 2.2, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#ffffff';
+      c.beginPath();
+      c.arc(-4.9, -2.7, 0.85, 0, Math.PI * 2);
+      c.arc(3.5, -2.7, 0.85, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Rosy cheeks
+    c.fillStyle = 'rgba(244, 63, 94, 0.4)';
+    c.beginPath();
+    c.ellipse(-7, 2.5, 2.6, 1.7, 0, 0, Math.PI * 2);
+    c.ellipse(7, 2.5, 2.6, 1.7, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // Cute snout
+    c.fillStyle = '#f472b6';
+    c.beginPath();
+    c.ellipse(0, 2.5, 4.2, 3, 0, 0, Math.PI * 2);
+    c.fill();
+
+    c.restore();
+
+    if (!rescued) {
+      // Iron prison bars across the Princess Castle window
+      c.strokeStyle = '#94a3b8';
+      c.lineWidth = 2;
+      for (let bx = -10; bx <= 10; bx += 6.5) {
+        c.beginPath();
+        c.moveTo(bx, -32);
+        c.lineTo(bx, 6);
+        c.stroke();
+      }
+
+      // Golden lock at balcony base
+      c.fillStyle = '#facc15';
+      c.fillRect(-4, 2, 8, 7);
+
+      // Tiny "救命呀!" speech bubble
+      if (Math.sin(elapsed * 2.2) > 0.1) {
+        c.fillStyle = 'rgba(255, 255, 255, 0.94)';
+        c.beginPath();
+        c.roundRect(-24, -106, 48, 17, 6);
+        c.fill();
+        c.fillStyle = '#be123c';
+        c.font = 'bold 10px sans-serif';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText('救命呀!', 0, -97.5);
+      }
+    } else {
+      // Rescued heart!
+      c.font = '18px sans-serif';
+      c.textAlign = 'center';
+      c.fillText('💖', 0, -44 + bounce);
+    }
+
+    c.restore();
+  }
+
+  // Draw a cute yet fierce (or panicked/scared, or laughing!) Angry Pig character
   function drawAngryPig(c, x, y, r, opts = {}) {
     const facing = opts.facing ?? 1;
     const bandColor = opts.bandColor || '#2563eb';
     const showBand = opts.showBand ?? true;
     const scared = opts.scared ?? false;
+    const laughing = opts.laughing ?? false;
+    const avatarImg = opts.avatarImg || null;
 
     c.save();
-    // Slight nervous tremor when scared
+    // Slight nervous tremor when scared, or gleeful bounce when laughing
     const jitterX = scared ? (Math.random() - 0.5) * 2.2 : 0;
-    const jitterY = scared ? (Math.random() - 0.5) * 2.2 : 0;
+    const jitterY = scared
+      ? (Math.random() - 0.5) * 2.2
+      : laughing ? -Math.abs(Math.sin(elapsed * 18)) * 4.5 : 0;
     c.translate(x + jitterX, y + jitterY);
+    if (laughing) c.rotate(Math.sin(elapsed * 14) * 0.12);
     if (facing < 0) c.scale(-1, 1);
 
     // Cute pig ears
@@ -1055,18 +1981,34 @@
     drawEar(-r * 0.62, -r * 0.68, scared ? -0.7 : -0.45);
     drawEar(r * 0.52, -r * 0.72, scared ? 0.65 : 0.38);
 
-    // Chubby round head
-    const bodyGrad = c.createRadialGradient(-r * 0.2, -r * 0.25, r * 0.1, 0, 0, r);
-    bodyGrad.addColorStop(0, '#fbcfe8');
-    bodyGrad.addColorStop(0.75, '#f9a8d4');
-    bodyGrad.addColorStop(1, '#f472b6');
-    c.fillStyle = bodyGrad;
-    c.beginPath();
-    c.arc(0, 0, r, 0, Math.PI * 2);
-    c.fill();
-    c.strokeStyle = '#831843';
-    c.lineWidth = Math.max(1.2, r * 0.1);
-    c.stroke();
+    // Chubby round head (or custom Q-version photo!)
+    if (avatarImg && avatarImg.complete) {
+      c.save();
+      c.beginPath();
+      c.arc(0, 0, r, 0, Math.PI * 2);
+      c.clip();
+      if (facing < 0) c.scale(-1, 1); // keep photo unmirrored for natural look
+      c.drawImage(avatarImg, -r, -r, r * 2, r * 2);
+      c.restore();
+
+      c.strokeStyle = bandColor;
+      c.lineWidth = Math.max(1.8, r * 0.14);
+      c.beginPath();
+      c.arc(0, 0, r, 0, Math.PI * 2);
+      c.stroke();
+    } else {
+      const bodyGrad = c.createRadialGradient(-r * 0.2, -r * 0.25, r * 0.1, 0, 0, r);
+      bodyGrad.addColorStop(0, '#fbcfe8');
+      bodyGrad.addColorStop(0.75, '#f9a8d4');
+      bodyGrad.addColorStop(1, '#f472b6');
+      c.fillStyle = bodyGrad;
+      c.beginPath();
+      c.arc(0, 0, r, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = '#831843';
+      c.lineWidth = Math.max(1.2, r * 0.1);
+      c.stroke();
+    }
 
     // Battle headband (blue vs red)
     if (showBand) {
@@ -1090,6 +2032,43 @@
       c.stroke();
     }
 
+    // If using custom photo, add Q-version headband, brows & scared/laughing overlay
+    if (avatarImg && avatarImg.complete) {
+      if (scared) {
+        c.fillStyle = '#38bdf8';
+        c.beginPath();
+        c.moveTo(-r * 0.62, -r * 0.42);
+        c.quadraticCurveTo(-r * 0.78, -r * 0.12, -r * 0.62, -r * 0.12);
+        c.quadraticCurveTo(-r * 0.46, -r * 0.12, -r * 0.62, -r * 0.42);
+        c.fill();
+      } else if (laughing) {
+        // Cheeky ^ ^ squinting eyes overlay
+        c.strokeStyle = '#fde047';
+        c.lineWidth = Math.max(2, r * 0.16);
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(-r * 0.45, -r * 0.1);
+        c.lineTo(-r * 0.25, -r * 0.28);
+        c.lineTo(-r * 0.05, -r * 0.1);
+        c.moveTo(r * 0.12, -r * 0.1);
+        c.lineTo(r * 0.32, -r * 0.28);
+        c.lineTo(r * 0.52, -r * 0.1);
+        c.stroke();
+      } else {
+        c.strokeStyle = '#4c0519';
+        c.lineWidth = Math.max(2, r * 0.16);
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(-r * 0.48, -r * 0.36);
+        c.lineTo(-r * 0.08, -r * 0.2);
+        c.moveTo(r * 0.54, -r * 0.36);
+        c.lineTo(r * 0.14, -r * 0.2);
+        c.stroke();
+      }
+      c.restore();
+      return;
+    }
+
     // Rosy cute cheeks
     c.fillStyle = 'rgba(244, 63, 94, 0.35)';
     c.beginPath();
@@ -1098,30 +2077,43 @@
     c.fill();
 
     // Eyes
-    const drawEye = (ex, ey) => {
-      c.fillStyle = '#ffffff';
+    if (laughing) {
+      // Happy squinting mocking ^ ^ eyes
+      c.strokeStyle = '#4c0519';
+      c.lineWidth = Math.max(2, r * 0.15);
+      c.lineCap = 'round';
       c.beginPath();
-      c.arc(ex, ey, scared ? r * 0.27 : r * 0.22, 0, Math.PI * 2);
-      c.fill();
-      c.strokeStyle = '#1e293b';
-      c.lineWidth = Math.max(1, r * 0.06);
+      c.moveTo(-r * 0.44, -r * 0.08);
+      c.quadraticCurveTo(-r * 0.24, -r * 0.28, -r * 0.04, -r * 0.08);
+      c.moveTo(r * 0.16, -r * 0.08);
+      c.quadraticCurveTo(r * 0.36, -r * 0.28, r * 0.56, -r * 0.08);
       c.stroke();
-
-      // Tiny shocked pupils when scared, normal fierce pupils otherwise
-      c.fillStyle = '#0f172a';
-      c.beginPath();
-      c.arc(ex + r * 0.05, ey, scared ? r * 0.07 : r * 0.12, 0, Math.PI * 2);
-      c.fill();
-
-      if (!scared) {
+    } else {
+      const drawEye = (ex, ey) => {
         c.fillStyle = '#ffffff';
         c.beginPath();
-        c.arc(ex + r * 0.08, ey - r * 0.05, r * 0.045, 0, Math.PI * 2);
+        c.arc(ex, ey, scared ? r * 0.27 : r * 0.22, 0, Math.PI * 2);
         c.fill();
-      }
-    };
-    drawEye(-r * 0.24, -r * 0.1);
-    drawEye(r * 0.36, -r * 0.1);
+        c.strokeStyle = '#1e293b';
+        c.lineWidth = Math.max(1, r * 0.06);
+        c.stroke();
+
+        // Tiny shocked pupils when scared, normal fierce pupils otherwise
+        c.fillStyle = '#0f172a';
+        c.beginPath();
+        c.arc(ex + r * 0.05, ey, scared ? r * 0.07 : r * 0.12, 0, Math.PI * 2);
+        c.fill();
+
+        if (!scared) {
+          c.fillStyle = '#ffffff';
+          c.beginPath();
+          c.arc(ex + r * 0.08, ey - r * 0.05, r * 0.045, 0, Math.PI * 2);
+          c.fill();
+        }
+      };
+      drawEye(-r * 0.24, -r * 0.1);
+      drawEye(r * 0.36, -r * 0.1);
+    }
 
     if (scared) {
       // Worried/panicked raised eyebrows
@@ -1142,7 +2134,7 @@
       c.quadraticCurveTo(-r * 0.76, -r * 0.16, -r * 0.62, -r * 0.16);
       c.quadraticCurveTo(-r * 0.48, -r * 0.16, -r * 0.62, -r * 0.42);
       c.fill();
-    } else {
+    } else if (!laughing) {
       // Fierce V-shaped angry eyebrows
       c.strokeStyle = '#4c0519';
       c.lineWidth = Math.max(2, r * 0.18);
@@ -1171,7 +2163,22 @@
     c.ellipse(r * 0.2, r * 0.2, r * 0.065, r * 0.095, 0, 0, Math.PI * 2);
     c.fill();
 
-    if (scared) {
+    if (laughing) {
+      // Wide open laughing mouth with pink tongue
+      c.fillStyle = '#881337';
+      c.strokeStyle = '#4c0519';
+      c.lineWidth = Math.max(1.2, r * 0.08);
+      c.beginPath();
+      c.arc(r * 0.08, r * 0.44, r * 0.26, 0, Math.PI);
+      c.closePath();
+      c.fill();
+      c.stroke();
+
+      c.fillStyle = '#fb7185';
+      c.beginPath();
+      c.ellipse(r * 0.08, r * 0.6, r * 0.14, r * 0.08, 0, 0, Math.PI * 2);
+      c.fill();
+    } else if (scared) {
       // Panicked open O-shaped screaming mouth
       c.fillStyle = '#881337';
       c.strokeStyle = '#4c0519';
@@ -1203,6 +2210,25 @@
   }
 
   function drawGates() {
+    // Draw animated High-Altitude Lightning Danger Ceiling
+    const dangerY = getLightningCeilingY();
+    ctx.save();
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 + 0.25 * Math.sin(elapsed * 6)})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 8]);
+    ctx.lineDashOffset = -elapsed * 30;
+    ctx.beginPath();
+    ctx.moveTo(0, dangerY);
+    ctx.lineTo(W, dangerY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.8)';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('⚡ 高空雷暴區（過高會遭雷劈！）', 16, dangerY - 6);
+    ctx.restore();
+
     for (const g of gates) {
       ctx.save();
       ctx.translate(g.x, g.y);
@@ -1253,7 +2279,10 @@
   }
 
   function drawAimPreview() {
-    if (!isDragging || gameState !== 'playing') return;
+    if (gameState !== 'playing') return;
+    const dpadActive = dpadState.up || dpadState.down || dpadState.left || dpadState.right;
+    const isPlayerAimTurn = turnBasedMode && turn === 'player' && turnPhase === 'aiming';
+    if (!isDragging && !dpadActive && !isPlayerAimTurn) return;
 
     const start = getCannonWorldPos(playerCastle);
     const vx = Math.cos(aimAngle) * aimPower;
@@ -1279,53 +2308,41 @@
   }
 
   function drawProjectiles() {
+    const many = projectiles.length > 22;
     for (const p of projectiles) {
-      const angle = Math.atan2(p.vy, p.vx);
+      const facing = p.vx >= 0 ? 1 : -1;
+      const tilt = Math.max(-0.45, Math.min(0.45, Math.atan2(p.vy, Math.abs(p.vx)) * facing));
+      const r = many ? p.radius * 1.75 : p.radius * 2.25;
+
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(angle);
+      ctx.rotate(tilt);
 
-      // Flame tail
-      ctx.fillStyle = '#facc15';
+      // Fiery rocket aura behind the charging angry pig
+      ctx.fillStyle = '#f97316';
       ctx.beginPath();
-      ctx.moveTo(-p.radius * 1.1, -3);
-      ctx.lineTo(-p.radius * 2.6, 0);
-      ctx.lineTo(-p.radius * 1.1, 3);
+      ctx.moveTo(-facing * r * 0.6, -r * 0.55);
+      ctx.lineTo(-facing * r * 2.1, 0);
+      ctx.lineTo(-facing * r * 0.6, r * 0.55);
       ctx.closePath();
       ctx.fill();
 
-      // Flying Angry Pig face (compact for performance when many are on screen)
-      const r = p.radius * 1.25;
-      ctx.fillStyle = p.fromPlayer ? '#f9a8d4' : '#fca5a5';
-      ctx.strokeStyle = p.fromPlayer ? '#1d4ed8' : '#b91c1c';
-      ctx.lineWidth = 1.4;
+      ctx.fillStyle = '#fde047';
       ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Tiny ears
-      ctx.fillStyle = p.fromPlayer ? '#f472b6' : '#f87171';
-      ctx.beginPath();
-      ctx.arc(-r * 0.55, -r * 0.78, r * 0.32, 0, Math.PI * 2);
-      ctx.arc(r * 0.35, -r * 0.82, r * 0.32, 0, Math.PI * 2);
+      ctx.moveTo(-facing * r * 0.5, -r * 0.3);
+      ctx.lineTo(-facing * r * 1.5, 0);
+      ctx.lineTo(-facing * r * 0.5, r * 0.3);
+      ctx.closePath();
       ctx.fill();
 
-      // Snout
-      ctx.fillStyle = '#f472b6';
-      ctx.beginPath();
-      ctx.ellipse(r * 0.25, r * 0.18, r * 0.36, r * 0.24, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Angry V-eyebrows
-      ctx.strokeStyle = '#4c0519';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.35, -r * 0.38);
-      ctx.lineTo(r * 0.1, -r * 0.12);
-      ctx.moveTo(r * 0.55, -r * 0.38);
-      ctx.lineTo(r * 0.2, -r * 0.12);
-      ctx.stroke();
+      // Full expressive Angry Pig face (with headband, glaring eyes, fangs, or custom Q-photo)
+      drawAngryPig(ctx, 0, 0, r, {
+        facing,
+        bandColor: p.fromPlayer ? '#2563eb' : '#dc2626',
+        showBand: true,
+        scared: false,
+        avatarImg: p.fromPlayer ? customAvatars.player : customAvatars.enemy
+      });
 
       ctx.restore();
     }
@@ -1368,15 +2385,33 @@
     }
 
     drawBackground();
+
+    // Apply cinematic camera transform to world elements
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(camera.zoom, camera.zoom);
+    ctx.translate(-camera.x, -camera.y);
+
     drawTerrain();
     drawGates();
     drawCastle(playerCastle);
     drawCastle(enemyCastle);
+    if (heroPigActive) {
+      drawAngryPig(ctx, heroPigX, heroPigY, 16, {
+        facing: 1,
+        bandColor: '#2563eb',
+        showBand: true,
+        scared: false,
+        laughing: princessRescued,
+        avatarImg: customAvatars.player
+      });
+    }
     drawAimPreview();
     drawProjectiles();
     drawParticles();
     drawFloatingTexts();
 
+    ctx.restore();
     ctx.restore();
   }
 
