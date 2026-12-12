@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Angry Pig | 憤怒小豬對轟</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-wrapper">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Top HUD -->
+    <div id="hud">
+      <div class="hud-top">
+        <div class="level-badge">關卡 <span id="level-num">1</span></div>
+        <div class="hud-controls">
+          <button id="autofire-btn" class="icon-btn" title="自動連射開關">連射: 關</button>
+          <button id="mute-btn" class="icon-btn" title="音效開關">🔊</button>
+          <button id="restart-btn" class="icon-btn" title="重新開始">↻</button>
+        </div>
+      </div>
+
+      <div class="hp-bars">
+        <div class="hp-group player-hp">
+          <div class="hp-label">
+            <span>🐷 藍豬堡壘</span>
+            <span id="player-hp-text">100%</span>
+          </div>
+          <div class="hp-track">
+            <div id="player-hp-fill" class="hp-fill blue"></div>
+          </div>
+        </div>
+
+        <div class="vs-badge">VS</div>
+
+        <div class="hp-group enemy-hp">
+          <div class="hp-label">
+            <span>🐗 紅豬堡壘</span>
+            <span id="enemy-hp-text">100%</span>
+          </div>
+          <div class="hp-track">
+            <div id="enemy-hp-fill" class="hp-fill red"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Hint -->
+    <div id="aim-hint">上下拖曳調高低，左右拖曳調遠近，放手發射小豬炮彈！</div>
+
+    <!-- Victory / Defeat Overlay -->
+    <div id="modal-overlay" class="hidden">
+      <div class="modal-card">
+        <div id="modal-icon" class="modal-icon">🏆</div>
+        <h2 id="modal-title">關卡勝利！</h2>
+        <p id="modal-desc">成功摧毀敵方所有核心磚塊！</p>
+        <div class="modal-actions">
+          <button id="modal-primary-btn" class="btn-primary">下一關</button>
+          <button id="modal-secondary-btn" class="btn-secondary">重新開始</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="audio.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
