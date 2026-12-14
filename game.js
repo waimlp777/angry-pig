@@ -96,6 +96,8 @@
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
+    const prevW = W;
+    const prevH = H;
     const aspect = rect.width / rect.height;
     if (aspect >= 1) {
       // Landscape: keep height 540 so gates/hill always fit vertically
@@ -114,7 +116,12 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     bgCache = null; // Rebuild static night sky & castle interior cache on resize
 
-    // Re-anchor castles and gates on orientation/resize change
+    // CRITICAL: Rebuild terrain heightmap whenever logical W/H changes (e.g. Portrait -> Landscape rotation!)
+    if (terrainHeights.length === 0 || prevW !== W || prevH !== H) {
+      initTerrain();
+    }
+
+    // Re-anchor castles, gates, dragon & camera on orientation/resize change
     if (playerCastle && enemyCastle) {
       playerCastle.x = getCastleX(true);
       playerCastle.y = getTerrainY(playerCastle.x);
@@ -132,6 +139,15 @@
         g.x = W / 2;
         g.baseY = hillTopY + offsets[idx];
       });
+    }
+    if (dragon) {
+      dragon.y = Math.max(34, getLightningCeilingY() - 6);
+    }
+    if (camera) {
+      camera.x = W / 2;
+      camera.y = H / 2;
+      camera.targetX = W / 2;
+      camera.targetY = H / 2;
     }
   }
 
@@ -2633,6 +2649,8 @@
 
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 120));
+  document.addEventListener('fullscreenchange', () => setTimeout(resizeCanvas, 120));
   startLevel(1);
   requestAnimationFrame(loop);
 })();
