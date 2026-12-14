@@ -54,16 +54,24 @@
     </div>
 
     <!-- Bottom Hint / Turn Status -->
-    <div id="aim-hint">🔵 藍豬回合：用方向掣或拖曳瞄準，按發射！</div>
+    <div id="aim-hint">🔵 藍豬回合：左邊方向掣瞄準、右邊前後開坦克，按發射！</div>
 
-    <!-- On-Screen D-Pad & Fire Button (for easy mobile & PC control) -->
+    <!-- On-Screen Aim D-Pad (bottom-left) -->
     <div id="dpad-controls">
       <button id="btn-up" class="dpad-btn up" aria-label="調高">▲</button>
       <button id="btn-left" class="dpad-btn left" aria-label="調近">◀</button>
       <button id="btn-right" class="dpad-btn right" aria-label="調遠">▶</button>
       <button id="btn-down" class="dpad-btn down" aria-label="調低">▼</button>
     </div>
-    <button id="fire-btn" class="fire-btn" aria-label="發射">🚀 發射</button>
+
+    <!-- On-Screen Tank Move & Fire Controls (bottom-right) -->
+    <div id="right-controls">
+      <div class="tank-move-row">
+        <button id="btn-tank-back" class="move-btn" aria-label="坦克後退">⏪ 退</button>
+        <button id="btn-tank-fwd" class="move-btn" aria-label="坦克前進">進 ⏩</button>
+      </div>
+      <button id="fire-btn" class="fire-btn" aria-label="發射">🚀 發射</button>
+    </div>
 
     <!-- Victory / Defeat Overlay -->
     <div id="modal-overlay" class="hidden">

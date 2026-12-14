@@ -6,6 +6,8 @@ class SoundFX {
     this.lastExplosionTime = 0;
     this.lastMultiplyTime = 0;
     this.lastLaughTime = 0;
+    this.lastOinkTime = 0;
+    this.lastSquealTime = 0;
   }
 
   init() {
@@ -253,6 +255,144 @@ class SoundFX {
     filter.connect(gain);
     gain.connect(this.ctx.destination);
     noise.start(now);
+  }
+
+  // Cute fierce pig "Oink-Oink!" when launching into battle
+  playPigOink(isEnemy = false) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    if (now - this.lastOinkTime < 0.22) return;
+    this.lastOinkTime = now;
+
+    const basePitch = isEnemy ? 165 : 220;
+    const oinks = [0, 0.13];
+    oinks.forEach((offset, idx) => {
+      const t = now + offset;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'sawtooth';
+      const p1 = basePitch * (idx === 0 ? 1 : 1.12);
+      osc.frequency.setValueAtTime(p1, t);
+      osc.frequency.exponentialRampToValueAtTime(p1 * 1.55, t + 0.05);
+      osc.frequency.exponentialRampToValueAtTime(p1 * 0.85, t + 0.11);
+
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(isEnemy ? 650 : 820, t);
+      filter.Q.setValueAtTime(3.2, t);
+
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.32, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.13);
+    });
+  }
+
+  // Panicked piggy squeal "Weee-ee!" when scared or knocked off the castle
+  playPigSqueal() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    if (now - this.lastSquealTime < 0.45) return;
+    this.lastSquealTime = now;
+
+    const osc = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.34);
+
+    // Rapid panic vibrato
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(24, now);
+    lfoGain.gain.setValueAtTime(35, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1400, now);
+    filter.Q.setValueAtTime(2.0, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + 0.38);
+    lfo.stop(now + 0.38);
+  }
+
+  // Happy Princess & Hero Piggy chirp when rescued!
+  playPigCheer() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const notes = [440, 587, 740];
+    notes.forEach((f, i) => {
+      const t = now + i * 0.09;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.25, t + 0.08);
+      gain.gain.setValueAtTime(0.22, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.15);
+    });
+  }
+
+  // Cute bouncy footstep + happy little piggy trot when running out to rescue the Princess
+  playPigRunStep(stepIndex = 0) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    const base = stepIndex % 2 === 0 ? 310 : 390;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.45, now + 0.06);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.2, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.09);
+
+    // Every 3rd step add a cheerful little piggy snort!
+    if (stepIndex % 3 === 0) {
+      this.playPigOink(false);
+    }
   }
 }
 

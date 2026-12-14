@@ -6,9 +6,9 @@
   let W = 960;
   let H = 540;
 
-  // Physics & limits (tuned for smooth 60fps on mobile)
+  // Physics & limits (ultra-lightweight for cool PC & smooth 60fps mobile)
   const GRAVITY = 420;
-  const MAX_PROJECTILES = 120;
+  const MAX_PROJECTILES = 90;
   const SPLIT_VISUAL_CAP = 50;
 
   // DOM elements
@@ -35,13 +35,13 @@
   const avatarResetBtn = document.getElementById('avatar-reset-btn');
   const avatarCloseBtn = document.getElementById('avatar-close-btn');
 
-  // Custom Q-version photo avatars (persisted in localStorage)
+  // Custom Q-version photo avatars & offscreen sprite/background caches
   const customAvatars = { player: null, enemy: null };
-  const spriteCache = { player: null, enemy: null };
+  const spriteCache = {};
+  let bgCache = null;
 
   function invalidatePigSprites() {
-    spriteCache.player = null;
-    spriteCache.enemy = null;
+    for (const k of Object.keys(spriteCache)) delete spriteCache[k];
   }
 
   function loadStoredAvatar(key, targetProp) {
@@ -108,10 +108,11 @@
     }
 
     const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    const dpr = Math.min(window.devicePixelRatio || 1, isTouch ? 1.35 : 1.75);
+    const dpr = Math.min(window.devicePixelRatio || 1, isTouch ? 1 : 1.25);
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bgCache = null; // Rebuild static night sky & castle interior cache on resize
 
     // Re-anchor castles and gates on orientation/resize change
     if (playerCastle && enemyCastle) {
@@ -199,6 +200,8 @@
   let heroPigActive = false;
   let heroPigX = 0;
   let heroPigY = 0;
+  let heroStepTimer = 0;
+  let heroStepCount = 0;
   let turnBasedMode = true; // default: cinematic turn-by-turn camera tracking
   let turn = 'player'; // 'player' | 'enemy'
   let turnPhase = 'aiming'; // 'aiming' | 'flying' | 'reaction'
@@ -217,6 +220,19 @@
   let lightningTimer = 2.8;
   let lightningFlash = 0;
   let lightningBolts = [];
+  const dragon = {
+    alive: false,
+    x: W * 0.5,
+    y: 42,
+    vx: 105,
+    facing: 1,
+    hp: 90,
+    maxHp: 90,
+    hitFlash: 0,
+    attackTimer: 0
+  };
+  let dragonCamTimer = 0;
+  let dragonFireBeams = [];
 
   // Cinematic camera
   const camera = {
@@ -245,7 +261,7 @@
   let aimAngle = -Math.PI / 3;
   let aimPower = 560;
   let hasFiredOnce = false;
-  const dpadState = { up: false, down: false, left: false, right: false };
+  const dpadState = { up: false, down: false, left: false, right: false, tankBack: false, tankFwd: false };
 
   // Initialize clouds
   for (let i = 0; i < 7; i++) {
@@ -333,11 +349,11 @@
     return castleLocalToWorld(castle, castle.cannonOffset.x, castle.cannonOffset.y);
   }
 
-  // Create 3 stacked multiplier gates above the super-tall mountain: Top x50, Middle x20, Bottom x5
+  // Create 3 stacked multiplier gates above the super-tall mountain: Top x100, Middle x20, Bottom x5 (full pace from Level 1!)
   function createGates(lvl) {
     const hillTopY = getTerrainY(W / 2);
-    const amp = lvl >= 2 ? 6 : 3;
-    const spd = 1.2 + Math.min(1.0, lvl * 0.12);
+    const amp = 6;
+    const spd = 1.4 + Math.min(0.8, (lvl - 1) * 0.12);
 
     return [
       {
@@ -348,7 +364,7 @@
         y: hillTopY - 126,
         w: 24,
         h: 42,
-        multiplier: 50,
+        multiplier: 100,
         moveAmpY: amp,
         moveSpeed: spd,
         phase: 0,
@@ -413,6 +429,18 @@
     projectiles = [];
     particles = [];
     floatingTexts = [];
+    dragonFireBeams = [];
+    dragonCamTimer = 0;
+
+    // Flying Dragon appears from Level 2 onwards!
+    dragon.alive = level >= 2;
+    dragon.maxHp = 85 + Math.max(0, level - 2) * 35;
+    dragon.hp = dragon.maxHp;
+    dragon.x = W * 0.5;
+    dragon.y = Math.max(32, getLightningCeilingY() - 6);
+    dragon.hitFlash = 0;
+    dragon.attackTimer = 0;
+
     playerCooldown = 0;
     enemyFireTimer = Math.max(1.8, 3.4 - level * 0.15);
 
@@ -445,6 +473,7 @@
       if (newPigs < castle.pigsLeft) {
         const lost = castle.pigsLeft - newPigs;
         spawnFloatingText(castle.x, castle.y - 95, `-${lost} 隻豬!`, castle.isPlayer ? '#60a5fa' : '#f87171');
+        window.soundFX.playPigSqueal();
       }
       castle.pigsLeft = newPigs;
       return ratio;
@@ -464,8 +493,8 @@
   }
 
   function spawnParticles(x, y, color, count = 10, speed = 140, size = 4) {
-    if (particles.length > 90) return;
-    const actualCount = Math.min(count, 95 - particles.length);
+    if (particles.length > 60) return;
+    const actualCount = Math.min(count, 65 - particles.length);
     for (let i = 0; i < actualCount; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = (0.3 + Math.random() * 0.7) * speed;
@@ -526,6 +555,7 @@
     playerCooldown = autoFire ? 0.36 : 0.28;
     spawnParticles(pos.x + Math.cos(aimAngle) * 18, pos.y + Math.sin(aimAngle) * 18, '#fde047', 8, 100, 3.5);
     window.soundFX.playLaunch(false);
+    window.soundFX.playPigOink(false);
 
     if (turnBasedMode) {
       turnPhase = 'flying';
@@ -545,10 +575,10 @@
     const count = Math.max(1, enemyCastle.pigsLeft);
     const pos = getCannonWorldPos(enemyCastle);
 
-    // Fair duel: enemy aims through x5 (early levels) or x5/x20 (level 3+) toward player!
+    // Fair duel right from Level 1: enemy actively aims through x5 / x20 gates toward player!
     let baseVx, baseVy;
-    const eligibleGates = level <= 2 ? gates.filter((g) => g.multiplier <= 5) : gates.filter((g) => g.multiplier <= 20);
-    if (eligibleGates.length > 0 && Math.random() < 0.55) {
+    const eligibleGates = gates.filter((g) => g.multiplier <= 20);
+    if (eligibleGates.length > 0 && Math.random() < 0.65) {
       const chosenGate = eligibleGates[Math.floor(Math.random() * eligibleGates.length)];
       const tHalf = 0.92 + Math.random() * 0.1;
       baseVx = (chosenGate.x - pos.x) / tHalf;
@@ -586,6 +616,7 @@
 
     enemyCastle.recoil = 8;
     window.soundFX.playLaunch(true);
+    window.soundFX.playPigOink(true);
 
     if (turnBasedMode) {
       turnPhase = 'flying';
@@ -863,6 +894,8 @@
   bindDpadBtn('btn-down', 'down');
   bindDpadBtn('btn-left', 'left');
   bindDpadBtn('btn-right', 'right');
+  bindDpadBtn('btn-tank-back', 'tankBack');
+  bindDpadBtn('btn-tank-fwd', 'tankFwd');
 
   const fireBtn = document.getElementById('fire-btn');
   if (fireBtn) {
@@ -878,6 +911,8 @@
     else if (e.key === 'ArrowDown') { e.preventDefault(); dpadState.down = true; }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); dpadState.left = true; }
     else if (e.key === 'ArrowRight') { e.preventDefault(); dpadState.right = true; }
+    else if (e.key === 'a' || e.key === 'A') { dpadState.tankBack = true; }
+    else if (e.key === 'd' || e.key === 'D') { dpadState.tankFwd = true; }
     else if (e.key === ' ' || e.key === 'Enter') {
       if (gameState === 'playing') {
         e.preventDefault();
@@ -891,6 +926,8 @@
     else if (e.key === 'ArrowDown') dpadState.down = false;
     else if (e.key === 'ArrowLeft') dpadState.left = false;
     else if (e.key === 'ArrowRight') dpadState.right = false;
+    else if (e.key === 'a' || e.key === 'A') dpadState.tankBack = false;
+    else if (e.key === 'd' || e.key === 'D') dpadState.tankFwd = false;
   });
 
   if (avatarBtn && avatarModal) {
@@ -928,44 +965,30 @@
       if (c.x > W + 80) c.x = -80;
     }
 
-    // Thunder & lightning in the night sky
-    if (lightningFlash > 0) {
-      lightningFlash = Math.max(0, lightningFlash - dt * 2.8);
+    // Flying Dragon patrol & timers (Level 2+ while alive)
+    for (let i = dragonFireBeams.length - 1; i >= 0; i--) {
+      dragonFireBeams[i].life -= dt;
+      if (dragonFireBeams[i].life <= 0) dragonFireBeams.splice(i, 1);
     }
-    for (let i = lightningBolts.length - 1; i >= 0; i--) {
-      lightningBolts[i].life -= dt;
-      if (lightningBolts[i].life <= 0) lightningBolts.splice(i, 1);
-    }
-    lightningTimer -= dt;
-    if (lightningTimer <= 0) {
-      lightningTimer = 4.2 + Math.random() * 5.0;
-      lightningFlash = 0.42;
+    if (dragonCamTimer > 0) dragonCamTimer = Math.max(0, dragonCamTimer - dt);
 
-      // Build jagged lightning bolt path
-      const startX = W * (0.12 + Math.random() * 0.76);
-      const segments = [];
-      let lx = startX;
-      let ly = 0;
-      const endY = H * (0.45 + Math.random() * 0.25);
-      while (ly < endY) {
-        const ny = ly + 22 + Math.random() * 24;
-        const nx = lx + (Math.random() - 0.5) * 38;
-        segments.push({ x1: lx, y1: ly, x2: nx, y2: ny });
-        // Occasional fork branch
-        if (Math.random() < 0.35) {
-          segments.push({
-            x1: nx,
-            y1: ny,
-            x2: nx + (Math.random() - 0.5) * 46,
-            y2: ny + 18 + Math.random() * 22,
-            branch: true
-          });
-        }
-        lx = nx;
-        ly = ny;
+    if (dragon.alive) {
+      const dragonBaseY = Math.max(34, getLightningCeilingY() - 6);
+      dragon.x += dragon.vx * dt;
+      if (dragon.x > W * 0.82) {
+        dragon.x = W * 0.82;
+        dragon.vx = -Math.abs(dragon.vx);
+      } else if (dragon.x < W * 0.18) {
+        dragon.x = W * 0.18;
+        dragon.vx = Math.abs(dragon.vx);
       }
-      lightningBolts.push({ segments, life: 0.34, maxLife: 0.34 });
-      window.soundFX.playThunder();
+      dragon.y = dragonBaseY + Math.sin(elapsed * 4) * 5;
+      if (dragon.hitFlash > 0) dragon.hitFlash = Math.max(0, dragon.hitFlash - dt * 6);
+      if (dragon.attackTimer > 0) {
+        dragon.attackTimer = Math.max(0, dragon.attackTimer - dt);
+      } else {
+        dragon.facing = dragon.vx >= 0 ? 1 : -1;
+      }
     }
 
     // Screen shake decay
@@ -991,7 +1014,7 @@
       if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt * 6);
     }
 
-    // D-Pad / Keyboard continuous aim adjustment
+    // D-Pad / Keyboard: ▲▼◀▶ adjusts aim (height & distance), ⏪退 / 進⏩ (or A/D) drives Blue Tank!
     if (gameState === 'playing' && (!turnBasedMode || (turn === 'player' && turnPhase === 'aiming'))) {
       const minAngle = -Math.PI * 0.44;
       const maxAngle = -Math.PI * 0.07;
@@ -999,6 +1022,18 @@
       if (dpadState.down) aimAngle = Math.min(maxAngle, aimAngle + 0.85 * dt);
       if (dpadState.left) aimPower = Math.max(340, aimPower - 320 * dt);
       if (dpadState.right) aimPower = Math.min(960, aimPower + 320 * dt);
+
+      const moveDir = (dpadState.tankFwd ? 1 : 0) - (dpadState.tankBack ? 1 : 0);
+      if (moveDir !== 0) {
+        const minTankX = 64;
+        const maxTankX = W / 2 - 65;
+        playerCastle.x = Math.max(minTankX, Math.min(maxTankX, playerCastle.x + moveDir * 175 * dt));
+        playerCastle.y = getTerrainY(playerCastle.x);
+        playerCastle.angle = getTerrainSlopeAngle(playerCastle.x) * 0.6;
+        if (Math.random() < 0.25) {
+          spawnParticles(playerCastle.x - moveDir * 22, playerCastle.y - 4, '#a3e635', 1, 55, 2.6);
+        }
+      }
     }
 
     // Auto-fire when holding screen (arcade mode only)
@@ -1062,29 +1097,46 @@
         }
       }
 
-      // Check high-altitude lightning anti-air ceiling!
-      const dangerY = getLightningCeilingY();
-      if (p.y < dangerY) {
-        lightningFlash = 0.55;
-        const segments = [];
-        let lx = p.x + (Math.random() - 0.5) * 20;
-        let ly = 0;
-        while (ly < p.y) {
-          const ny = Math.min(p.y, ly + 18 + Math.random() * 16);
-          const nx = ny >= p.y ? p.x : p.x + (Math.random() - 0.5) * 22;
-          segments.push({ x1: lx, y1: ly, x2: nx, y2: ny });
-          lx = nx;
-          ly = ny;
+      // Level 2+ Flying Dragon: player piggies can shoot the Dragon, OR if flying above the boundary the Dragon shoots them down!
+      if (dragon.alive) {
+        // 1. Check if player piggy directly hits the Flying Dragon
+        if (p.fromPlayer && Math.hypot(p.x - dragon.x, p.y - dragon.y) < 34) {
+          dragon.hp -= p.damage * 1.4;
+          dragon.hitFlash = 1;
+          spawnParticles(p.x, p.y, '#f97316', 8, 130, 3.5);
+          window.soundFX.playExplosion(false);
+          triggerShake(2.2, 0.08);
+          if (dragon.hp <= 0) {
+            dragon.alive = false;
+            dragonCamTimer = 0.85;
+            window.soundFX.playExplosion(true);
+            spawnParticles(dragon.x, dragon.y, '#facc15', 20, 180, 4.5);
+            spawnParticles(dragon.x, dragon.y, '#ef4444', 16, 160, 4);
+            spawnFloatingText(dragon.x, dragon.y, '🐉 擊落飛龍！領空解封！', '#fde047');
+            setTurnHint('🎉 成功擊落飛龍！依家可以安心射 x50！');
+          }
+          projectiles.splice(i, 1);
+          continue;
         }
-        lightningBolts.push({ segments, life: 0.36, maxLife: 0.36 });
-        window.soundFX.playThunder();
-        window.soundFX.playExplosion(false);
-        spawnParticles(p.x, p.y, '#38bdf8', 12, 160, 4);
-        spawnParticles(p.x, p.y, '#fde047', 6, 120, 3);
-        spawnFloatingText(p.x, p.y + 18, '⚡ 遭雷劈落!', '#38bdf8');
-        triggerShake(3.2, 0.1);
-        projectiles.splice(i, 1);
-        continue;
+
+        // 2. Check high-altitude Dragon airspace boundary -> Dragon fires flame missile & camera zooms in!
+        const dangerY = getLightningCeilingY();
+        if (p.y < dangerY) {
+          dragon.facing = p.x >= dragon.x ? 1 : -1;
+          dragon.attackTimer = 0.45;
+          dragonCamTimer = 0.85;
+          const mouthX = dragon.x + dragon.facing * 26;
+          const mouthY = dragon.y + 2;
+          dragonFireBeams.push({ x1: mouthX, y1: mouthY, x2: p.x, y2: p.y, life: 0.34, maxLife: 0.34 });
+          window.soundFX.playExplosion(true);
+          spawnParticles(p.x, p.y, '#f97316', 10, 150, 4);
+          spawnParticles(p.x, p.y, '#fde047', 6, 120, 3);
+          spawnFloatingText(p.x, p.y + 18, '🐉 飛龍飛彈擊落!', '#fb923c');
+          setTurnHint('🐉 飛龍發射飛彈擊落高空小豬！');
+          triggerShake(3.2, 0.12);
+          projectiles.splice(i, 1);
+          continue;
+        }
       }
 
       // Check multiplier gates (fair duel: BOTH player and enemy bullets split!)
@@ -1101,11 +1153,14 @@
         }
       }
 
-      // Trigger scared expression on target castle when opposing projectile approaches
+      // Trigger scared expression + panicked piggy squeal when opposing projectile approaches
       const targetCastle = p.fromPlayer ? enemyCastle : playerCastle;
       const distToCastle = Math.hypot(p.x - targetCastle.x, p.y - (targetCastle.y - 50));
       const approaching = p.fromPlayer ? p.vx > 0 : p.vx < 0;
       if (approaching && distToCastle < 260) {
+        if (targetCastle.scaredTimer <= 0.05) {
+          window.soundFX.playPigSqueal();
+        }
         targetCastle.scaredTimer = 0.45;
       }
 
@@ -1206,16 +1261,27 @@
           heroPigActive = true;
           heroPigX = playerCastle.x + 12;
           heroPigY = getTerrainY(heroPigX) - 18;
-          setTurnHint('🐷 藍豬落車行過去救公主！');
+          heroStepTimer = 0;
+          heroStepCount = 0;
+          window.soundFX.playPigRunStep(0);
+          setTurnHint('🐷 藍豬落車跑過去救公主！');
         }
       } else if (rescuePhase === 'walking') {
         heroPigX = Math.min(princessDoorX, heroPigX + 115 * dt);
         heroPigY = getTerrainY(heroPigX) - 18 - Math.abs(Math.sin(elapsed * 14)) * 7;
 
+        heroStepTimer += dt;
+        if (heroStepTimer >= 0.16) {
+          heroStepTimer = 0;
+          heroStepCount += 1;
+          window.soundFX.playPigRunStep(heroStepCount);
+        }
+
         if (heroPigX >= princessDoorX) {
           rescuePhase = 'freed';
           rescueTimer = 1.55;
           princessRescued = true;
+          window.soundFX.playPigCheer();
           window.soundFX.playVictory();
           const cageWorld = castleLocalToWorld(enemyCastle, enemyCastle.width / 2 + 26, -34);
           spawnParticles(cageWorld.x, cageWorld.y, '#facc15', 18, 170, 4.5);
@@ -1245,7 +1311,12 @@
     } else if (gameState === 'playing') {
       const targetCastle = turn === 'player' ? enemyCastle : playerCastle;
 
-      if (turnPhase === 'aiming') {
+      if (dragonCamTimer > 0) {
+        // Dramatic close-up when Flying Dragon fires missile at high-flying piggies!
+        camera.targetX = dragon.x;
+        camera.targetY = Math.max(95, dragon.y + 32);
+        camera.targetZoom = 1.9;
+      } else if (turnPhase === 'aiming') {
         camera.targetX = W / 2;
         camera.targetY = H / 2;
         camera.targetZoom = 1;
@@ -1322,10 +1393,10 @@
           volleySplit = false;
           volleyHitCastle = false;
           if (turn === 'enemy') {
-            enemyThinkTimer = 0.85;
+            enemyThinkTimer = 0.55;
             setTurnHint('🔴 紅豬反擊回合！準備開炮...');
           } else {
-            setTurnHint('🔵 藍豬回合：上下調高低、左右調遠近，放手發射！');
+            setTurnHint('🔵 藍豬回合：用方向掣或拖曳瞄準，按發射！');
           }
         }
       }
@@ -1372,189 +1443,157 @@
     camera.zoom += (camera.targetZoom - camera.zoom) * lerp;
   }
 
-  // Drawing helpers
-  function drawBackground() {
-    const sky = ctx.createLinearGradient(0, 0, 0, H);
+  // Pre-render static black night sky, stars, moon, hills & castle interior once (0 gradients per frame!)
+  function buildBgCache() {
+    const off = document.createElement('canvas');
+    off.width = W;
+    off.height = H;
+    const bctx = off.getContext('2d');
+
+    const sky = bctx.createLinearGradient(0, 0, 0, H);
     sky.addColorStop(0, '#000000');
     sky.addColorStop(0.6, '#090d16');
     sky.addColorStop(1, '#111827');
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, W, H);
+    bctx.fillStyle = sky;
+    bctx.fillRect(0, 0, W, H);
 
-    // Subtle twinkling night stars
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-    for (let i = 0; i < 36; i++) {
+    // Night stars
+    bctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    for (let i = 0; i < 32; i++) {
       const sx = ((i * 197 + 53) % 1000) / 1000 * W;
       const sy = ((i * 313 + 29) % 1000) / 1000 * (H * 0.65);
-      const twinkle = 0.35 + 0.65 * Math.abs(Math.sin(elapsed * 2 + i));
-      ctx.globalAlpha = twinkle;
-      ctx.beginPath();
-      ctx.arc(sx, sy, (i % 3 === 0) ? 1.8 : 1.1, 0, Math.PI * 2);
-      ctx.fill();
+      bctx.beginPath();
+      bctx.arc(sx, sy, (i % 3 === 0) ? 1.7 : 1.0, 0, Math.PI * 2);
+      bctx.fill();
     }
-    ctx.globalAlpha = 1;
 
     // Moon glow
-    const moonGrad = ctx.createRadialGradient(W * 0.78, 120, 12, W * 0.78, 120, 95);
+    const moonGrad = bctx.createRadialGradient(W * 0.78, 120, 12, W * 0.78, 120, 90);
     moonGrad.addColorStop(0, 'rgba(248, 250, 252, 0.95)');
-    moonGrad.addColorStop(0.28, 'rgba(226, 232, 240, 0.45)');
+    moonGrad.addColorStop(0.3, 'rgba(226, 232, 240, 0.4)');
     moonGrad.addColorStop(1, 'rgba(226, 232, 240, 0)');
-    ctx.fillStyle = moonGrad;
-    ctx.beginPath();
-    ctx.arc(W * 0.78, 120, 95, 0, Math.PI * 2);
-    ctx.fill();
+    bctx.fillStyle = moonGrad;
+    bctx.beginPath();
+    bctx.arc(W * 0.78, 120, 90, 0, Math.PI * 2);
+    bctx.fill();
 
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.arc(W * 0.78, 120, 26, 0, Math.PI * 2);
-    ctx.fill();
+    bctx.fillStyle = '#f8fafc';
+    bctx.beginPath();
+    bctx.arc(W * 0.78, 120, 25, 0, Math.PI * 2);
+    bctx.fill();
 
-    // Lightning sky flash & jagged bolts
-    if (lightningFlash > 0.01) {
-      ctx.fillStyle = `rgba(186, 230, 253, ${lightningFlash * 0.35})`;
-      ctx.fillRect(0, 0, W, H);
-    }
-    for (const bolt of lightningBolts) {
-      const alpha = Math.max(0, bolt.life / bolt.maxLife);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.lineCap = 'round';
-      // Fast outer electric glow without expensive shadowBlur
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
-      for (const s of bolt.segments) {
-        ctx.lineWidth = s.branch ? 4 : 7;
-        ctx.beginPath();
-        ctx.moveTo(s.x1, s.y1);
-        ctx.lineTo(s.x2, s.y2);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = '#e0f2fe';
-      for (const s of bolt.segments) {
-        ctx.lineWidth = s.branch ? 1.5 : 3;
-        ctx.beginPath();
-        ctx.moveTo(s.x1, s.y1);
-        ctx.lineTo(s.x2, s.y2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // Night clouds
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
-    for (const c of clouds) {
-      ctx.save();
-      ctx.translate(c.x, c.y);
-      ctx.scale(c.scale, c.scale);
-      ctx.beginPath();
-      ctx.arc(0, 0, 22, 0, Math.PI * 2);
-      ctx.arc(20, -6, 26, 0, Math.PI * 2);
-      ctx.arc(44, 0, 20, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Distant dark silhouette hills (seen through the grand castle windows)
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
-    ctx.beginPath();
-    ctx.moveTo(0, H);
-    for (let x = 0; x <= W; x += 20) {
+    // Distant dark silhouette hills
+    bctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+    bctx.beginPath();
+    bctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 28) {
       const y = (H - 150) - Math.sin(x * 0.01) * 35 - Math.cos(x * 0.022) * 18;
-      ctx.lineTo(x, y);
+      bctx.lineTo(x, y);
     }
-    ctx.lineTo(W, H);
-    ctx.closePath();
-    ctx.fill();
+    bctx.lineTo(W, H);
+    bctx.closePath();
+    bctx.fill();
 
-    // Grand Royal Castle Interior (we are fighting inside the Princess's Castle!)
-    drawCastleInterior();
-  }
-
-  function drawCastleInterior() {
-    // Semi-transparent warm stone palace walls framing the sides & arched windows
-    ctx.save();
-
-    // Stone wall pillars & upper castle archways
+    // Castle interior stone pillars & banners
     const pillarPositions = [0.04, 0.27, 0.73, 0.96];
     for (const ratio of pillarPositions) {
       const px = W * ratio;
       const pw = Math.max(24, W * 0.032);
-
-      // Stone pillar body
-      const pGrad = ctx.createLinearGradient(px - pw / 2, 0, px + pw / 2, 0);
+      const pGrad = bctx.createLinearGradient(px - pw / 2, 0, px + pw / 2, 0);
       pGrad.addColorStop(0, '#334155');
       pGrad.addColorStop(0.5, '#64748b');
       pGrad.addColorStop(1, '#334155');
-      ctx.fillStyle = pGrad;
-      ctx.fillRect(px - pw / 2, 0, pw, H);
+      bctx.fillStyle = pGrad;
+      bctx.fillRect(px - pw / 2, 0, pw, H);
 
-      // Subtle brick horizontal lines on pillar
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
-      ctx.lineWidth = 1.2;
-      for (let y = 36; y < H; y += 34) {
-        ctx.beginPath();
-        ctx.moveTo(px - pw / 2, y);
-        ctx.lineTo(px + pw / 2, y);
-        ctx.stroke();
+      bctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+      bctx.lineWidth = 1.2;
+      for (let y = 36; y < H; y += 38) {
+        bctx.beginPath();
+        bctx.moveTo(px - pw / 2, y);
+        bctx.lineTo(px + pw / 2, y);
+        bctx.stroke();
       }
 
-      // Glowing wall torch on inner pillars
       if (ratio === 0.27 || ratio === 0.73) {
         const ty = H * 0.36;
-        ctx.fillStyle = '#78350f';
-        ctx.fillRect(px - 3, ty, 6, 16);
-        const flicker = 1 + Math.sin(elapsed * 14 + px) * 0.15;
-        const torchGrad = ctx.createRadialGradient(px, ty - 4, 2, px, ty - 4, 26 * flicker);
+        bctx.fillStyle = '#78350f';
+        bctx.fillRect(px - 3, ty, 6, 16);
+        const torchGrad = bctx.createRadialGradient(px, ty - 4, 2, px, ty - 4, 26);
         torchGrad.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
-        torchGrad.addColorStop(0.4, 'rgba(251, 146, 60, 0.55)');
+        torchGrad.addColorStop(0.45, 'rgba(251, 146, 60, 0.5)');
         torchGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
-        ctx.fillStyle = torchGrad;
-        ctx.beginPath();
-        ctx.arc(px, ty - 4, 26 * flicker, 0, Math.PI * 2);
-        ctx.fill();
+        bctx.fillStyle = torchGrad;
+        bctx.beginPath();
+        bctx.arc(px, ty - 4, 26, 0, Math.PI * 2);
+        bctx.fill();
       }
     }
 
-    // Royal castle ceiling battlement & hanging Princess banners
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.55)';
-    ctx.fillRect(0, 0, W, 38);
+    // Castle ceiling & banners
+    bctx.fillStyle = 'rgba(30, 41, 59, 0.55)';
+    bctx.fillRect(0, 0, W, 38);
 
     const bannerPositions = [0.155, 0.845];
     for (const br of bannerPositions) {
       const bx = W * br;
-      ctx.fillStyle = '#db2777';
-      ctx.beginPath();
-      ctx.moveTo(bx - 16, 36);
-      ctx.lineTo(bx + 16, 36);
-      ctx.lineTo(bx + 16, 98);
-      ctx.lineTo(bx, 114);
-      ctx.lineTo(bx - 16, 98);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Gold crown emblem on banner
-      ctx.fillStyle = '#fde047';
-      ctx.font = '14px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('👑', bx, 74);
+      bctx.fillStyle = '#db2777';
+      bctx.beginPath();
+      bctx.moveTo(bx - 16, 36);
+      bctx.lineTo(bx + 16, 36);
+      bctx.lineTo(bx + 16, 98);
+      bctx.lineTo(bx, 114);
+      bctx.lineTo(bx - 16, 98);
+      bctx.closePath();
+      bctx.fill();
+      bctx.strokeStyle = '#facc15';
+      bctx.lineWidth = 2;
+      bctx.stroke();
+      bctx.fillStyle = '#fde047';
+      bctx.font = '14px sans-serif';
+      bctx.textAlign = 'center';
+      bctx.fillText('👑', bx, 74);
     }
 
-    ctx.restore();
+    bgCache = off;
+  }
+
+  // Drawing helpers (ultra-fast cached background + live lightning & clouds)
+  function drawBackground() {
+    if (!bgCache) buildBgCache();
+    ctx.drawImage(bgCache, 0, 0);
+
+    // Ultra-lightweight 1-pass lightning bolts (only when striking high bullets — no full-screen flash)
+    if (lightningBolts.length > 0) {
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (const bolt of lightningBolts) {
+        for (const s of bolt.segments) {
+          ctx.moveTo(s.x1, s.y1);
+          ctx.lineTo(s.x2, s.y2);
+        }
+      }
+      ctx.stroke();
+    }
+
+    // Night clouds
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
+    for (const c of clouds) {
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 20 * c.scale, 0, Math.PI * 2);
+      ctx.arc(c.x + 18 * c.scale, c.y - 5 * c.scale, 24 * c.scale, 0, Math.PI * 2);
+      ctx.arc(c.x + 38 * c.scale, c.y, 18 * c.scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   function drawTerrain() {
-    // Earth body (extended horizontally & downward so camera zoom never shows gaps)
-    const earthGrad = ctx.createLinearGradient(0, H - 250, 0, H + 200);
-    earthGrad.addColorStop(0, '#78350f');
-    earthGrad.addColorStop(0.5, '#451a03');
-    earthGrad.addColorStop(1, '#271204');
-
-    ctx.fillStyle = earthGrad;
+    // Fast solid earth fill + grass top (step 16px = 2x fewer vertices, zero gradient allocation)
+    ctx.fillStyle = '#5c2808';
     ctx.beginPath();
     ctx.moveTo(-400, H + 300);
-    for (let x = -400; x <= W + 400; x += 8) {
+    for (let x = -400; x <= W + 400; x += 16) {
       ctx.lineTo(x, getTerrainY(x));
     }
     ctx.lineTo(W + 400, H + 300);
@@ -1566,7 +1605,7 @@
     ctx.lineWidth = 14;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    for (let x = -400; x <= W + 400; x += 8) {
+    for (let x = -400; x <= W + 400; x += 16) {
       const y = getTerrainY(x) + 4;
       if (x === -400) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
@@ -1576,7 +1615,7 @@
     ctx.strokeStyle = '#16a34a';
     ctx.lineWidth = 6;
     ctx.beginPath();
-    for (let x = -400; x <= W + 400; x += 8) {
+    for (let x = -400; x <= W + 400; x += 16) {
       const y = getTerrainY(x) + 11;
       if (x === -400) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
@@ -1718,35 +1757,22 @@
     const bandColor = castle.isPlayer ? '#2563eb' : '#dc2626';
     const avatarImg = castle.isPlayer ? customAvatars.player : customAvatars.enemy;
 
-    // Draw remaining crew pigs on the tank deck (total visible pigs = castle.pigsLeft out of 10!)
+    // Draw remaining crew pigs on the tank deck using cached sprites (zero gradients per frame!)
+    const mood = isScared ? 'scared' : (isLaughing ? 'laugh' : 'normal');
     const crewCount = Math.max(0, castle.pigsLeft - 1);
     for (let c = 0; c < crewCount; c++) {
       const row = Math.floor(c / 5);
       const col = c % 5;
       const cxOff = (col - 2) * 14;
       const cyOff = -30 - row * 13;
-      drawAngryPig(ctx, cxOff, cyOff, 8.2, {
-        facing,
-        bandColor,
-        showBand: true,
-        scared: isScared,
-        laughing: isLaughing,
-        avatarImg
-      });
+      drawCachedPig(ctx, cxOff, cyOff, 8.2, castle.isPlayer, facing, mood);
     }
 
     // 1. Commander Pig perched behind the cannon (hops off when walking to rescue Princess!)
     if (!(castle.isPlayer && heroPigActive) && castle.pigsLeft > 0) {
       const pigX = castle.isPlayer ? -10 : 10;
       const pigY = castle.cannonOffset.y - 14 - castle.recoil * 0.45;
-      drawAngryPig(ctx, pigX, pigY, 17, {
-        facing,
-        bandColor,
-        showBand: true,
-        scared: isScared,
-        laughing: isLaughing,
-        avatarImg
-      });
+      drawCachedPig(ctx, pigX, pigY, 17, castle.isPlayer, facing, mood);
     }
 
     // 2. Little Guard Pigs with shields defending the front & back of the castle
@@ -2234,24 +2260,25 @@
   }
 
   function drawGates() {
-    // Draw animated High-Altitude Lightning Danger Ceiling
-    const dangerY = getLightningCeilingY();
-    ctx.save();
-    ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 + 0.25 * Math.sin(elapsed * 6)})`;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([10, 8]);
-    ctx.lineDashOffset = -elapsed * 30;
-    ctx.beginPath();
-    ctx.moveTo(0, dangerY);
-    ctx.lineTo(W, dangerY);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // Only show Dragon Airspace Boundary & Flying Dragon on Level 2+ while Dragon is alive!
+    if (dragon.alive) {
+      const dangerY = getLightningCeilingY();
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, dangerY);
+      ctx.lineTo(W, dangerY);
+      ctx.stroke();
 
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.8)';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('⚡ 高空雷暴區（過高會遭雷劈！）', 16, dangerY - 6);
-    ctx.restore();
+      ctx.fillStyle = 'rgba(254, 215, 170, 0.85)';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('🐉 飛龍領空（可射落飛龍，或勿飛過界線！）', 16, dangerY - 6);
+
+      drawFlyingDragon();
+    } else if (dragonFireBeams.length > 0) {
+      drawFlyingDragon();
+    }
 
     for (const g of gates) {
       ctx.save();
@@ -2278,23 +2305,143 @@
       ctx.fillRect(-g.w / 2 - 4, -g.h / 2 - 6, g.w + 8, 8);
       ctx.fillRect(-g.w / 2 - 4, g.h / 2 - 2, g.w + 8, 8);
 
-      // Multiplier label badge
+      // Multiplier label badge (wide enough for x100)
+      const badgeW = g.multiplier >= 100 ? 58 : 48;
       ctx.fillStyle = '#0f172a';
       ctx.beginPath();
-      ctx.roundRect(-24, -14, 48, 28, 8);
+      ctx.roundRect(-badgeW / 2, -14, badgeW, 28, 8);
       ctx.fill();
       ctx.strokeStyle = '#fde047';
       ctx.lineWidth = 2;
       ctx.stroke();
 
       ctx.fillStyle = '#fde047';
-      ctx.font = '900 16px sans-serif';
+      ctx.font = '900 15px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(`x${g.multiplier}`, 0, 1);
 
       ctx.restore();
     }
+  }
+
+  // Draw lightweight animated Sky Flying Dragon & its fire-breath beams
+  function drawFlyingDragon() {
+    // Fire beams / missiles from dragon mouth to intercepted bullets
+    for (const b of dragonFireBeams) {
+      const alpha = Math.max(0, b.life / b.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(b.x1, b.y1);
+      ctx.lineTo(b.x2, b.y2);
+      ctx.stroke();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      // Glowing fireball head at impact point
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(b.x2, b.y2, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (!dragon.alive) return;
+
+    ctx.save();
+    ctx.translate(dragon.x, dragon.y);
+
+    // Mini Dragon HP bar above its head
+    const hpRatio = Math.max(0, dragon.hp / dragon.maxHp);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+    ctx.fillRect(-22, -30, 44, 6);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(-21, -29, 42 * hpRatio, 4);
+
+    if (dragon.facing < 0) ctx.scale(-1, 1);
+
+    const flap = Math.sin(elapsed * 9) * 14;
+    const bodyColor = dragon.hitFlash > 0.1 ? '#ffffff' : '#dc2626';
+
+    // Back wing
+    ctx.fillStyle = '#7f1d1d';
+    ctx.beginPath();
+    ctx.moveTo(-4, -2);
+    ctx.lineTo(-22, -18 - flap);
+    ctx.lineTo(-28, -4 - flap * 0.5);
+    ctx.lineTo(-10, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Tail with spiky tip
+    ctx.strokeStyle = '#b91c1c';
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-14, 3);
+    ctx.quadraticCurveTo(-28, 6 + Math.sin(elapsed * 7) * 4, -38, -2);
+    ctx.stroke();
+
+    // Dragon body
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 18, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Golden belly scales
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.ellipse(2, 6, 12, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Front flapping wing
+    ctx.fillStyle = '#991b1b';
+    ctx.beginPath();
+    ctx.moveTo(0, -1);
+    ctx.lineTo(-12, -22 + flap);
+    ctx.lineTo(8, -14 + flap * 0.6);
+    ctx.lineTo(6, 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Neck & head
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.ellipse(20, -4, 10, 7, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Golden horns
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(15, -9);
+    ctx.lineTo(10, -17);
+    ctx.lineTo(19, -10);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing fierce yellow eye
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(22, -6, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(23, -6, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Open fiery mouth when shooting down a pig!
+    if (dragon.attackTimer > 0) {
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(29, -2, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
   }
 
   function drawAimPreview() {
@@ -2326,8 +2473,8 @@
     ctx.restore();
   }
 
-  function getCachedPigSprite(isPlayer) {
-    const key = isPlayer ? 'player' : 'enemy';
+  function getCachedPigSprite(isPlayer, mood = 'normal') {
+    const key = `${isPlayer ? 'p' : 'e'}_${mood}`;
     if (spriteCache[key]) return spriteCache[key];
 
     const size = 72;
@@ -2339,11 +2486,27 @@
       facing: 1,
       bandColor: isPlayer ? '#2563eb' : '#dc2626',
       showBand: true,
-      scared: false,
+      scared: mood === 'scared',
+      laughing: mood === 'laugh',
       avatarImg: isPlayer ? customAvatars.player : customAvatars.enemy
     });
     spriteCache[key] = off;
     return off;
+  }
+
+  function drawCachedPig(c, x, y, r, isPlayer, facing, mood = 'normal') {
+    const sprite = getCachedPigSprite(isPlayer, mood);
+    const drawSize = r * 3.2;
+    c.save();
+    const jitterX = mood === 'scared' ? (Math.random() - 0.5) * 2.2 : 0;
+    const jitterY = mood === 'scared'
+      ? (Math.random() - 0.5) * 2.2
+      : mood === 'laugh' ? -Math.abs(Math.sin(elapsed * 18)) * 4.5 : 0;
+    c.translate(x + jitterX, y + jitterY);
+    if (mood === 'laugh') c.rotate(Math.sin(elapsed * 14) * 0.12);
+    if (facing < 0) c.scale(-1, 1);
+    c.drawImage(sprite, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+    c.restore();
   }
 
   function drawProjectiles() {
@@ -2453,15 +2616,19 @@
     ctx.restore();
   }
 
-  // Main loop
+  // Main loop (pauses cleanly when tab is hidden to save CPU/battery)
   let lastTime = performance.now();
   function loop(now) {
+    requestAnimationFrame(loop);
+    if (document.hidden) {
+      lastTime = now;
+      return;
+    }
     const dt = Math.min(0.04, (now - lastTime) / 1000);
     lastTime = now;
 
     update(dt);
     render();
-    requestAnimationFrame(loop);
   }
 
   resizeCanvas();
